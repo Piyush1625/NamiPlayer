@@ -1,10 +1,19 @@
-# NamiPlayer v5.6.0
+# NamiPlayer v5.7.0
 
 <p align="center">
   <strong>Flagship 120Hz Native Android Video, Audiophile Music, SMB/DLNA & TV/Auto Media Player</strong><br/>
   Pure Neutral Obsidian & Pure Black OLED Identity — built natively with Kotlin, Jetpack Compose & Pure Apache-2.0 AndroidX Media3 (ExoPlayer).<br/>
   100% Free • Zero Ads • Zero Tracking • Google Play Store Compliant
 </p>
+
+---
+
+## What's New in v5.7.0 (Unified Nami Music Design System Across the Entire App)
+
+### App-Wide Nami Music Design Unification
+- **Consistent Music-Style Headers & Underline Tabs**: Unified **Videos**, **Playlists**, **Network**, **Private Vault**, and **Settings** with Nami Music's signature compact header (bold `19sp` title + inline item count + inline search + compact `34dp` icon actions) and slim `NamiUnderlineTabs` (`Folders | Series | Videos | Recent | Favorites`, `Playlists | Favorites | History`, `All | Playback | Audio | App`).
+- **Inline Utility Bar & Inset-Hairline Rows**: Brought Nami Music's `Play all | Shuffle | Grid/List | Sort` inline utility strip and crisp high-density list rows (rounded obsidian thumbnail/icon wells, dot-separated metadata with amber quality micro-badges, inset `0.8px` hairline dividers, and circular `30dp` action buttons) to every library, playlist, SMB browser, and Private Vault list.
+- **Unified Bottom Navigation Bar**: Removed the abrupt color jump between Music and other tabs and added sleek accent pill indicators on active bottom navigation items.
 
 ---
 

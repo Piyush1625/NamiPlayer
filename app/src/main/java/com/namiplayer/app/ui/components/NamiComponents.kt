@@ -35,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -54,60 +56,78 @@ import androidx.compose.ui.graphics.Brush
 import com.namiplayer.app.data.model.FolderItem
 import com.namiplayer.app.data.model.MediaFormatters
 import com.namiplayer.app.data.model.VideoItem
+import com.namiplayer.app.ui.theme.NamiAmber
 import com.namiplayer.app.ui.theme.NamiCoral
 
 /**
- * Clean two-tone NamiPlayer header ("Nami" primary text + "Player" in user's signature accent)
- * with optional inline middle slot (e.g. compact search pill between title and Cast button).
+ * Nami Music-Inspired Compact Header:
+ * Bold 19sp title + optional inline count pill/label + middle inline search + compact 34dp action icons.
  */
 @Composable
 fun NamiBrandHeader(
     title: String = "Nami Player",
     subtitle: String? = null,
+    countBadge: String? = null,
     middleContent: (@Composable RowScope.() -> Unit)? = null,
     actions: @Composable () -> Unit = {}
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val onBg = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Column(modifier = if (middleContent == null) Modifier.weight(1f) else Modifier) {
-            if (title == "Nami Player") {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(SpanStyle(color = onBg, fontWeight = FontWeight.Bold)) {
-                            append("Nami ")
-                        }
-                        withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Bold)) {
-                            append("Player")
-                        }
-                    },
-                    fontSize = if (middleContent != null) 18.sp else 21.sp,
-                    letterSpacing = (-0.4).sp,
-                    maxLines = 1
-                )
-            } else {
-                Text(
-                    text = title,
-                    fontSize = if (middleContent != null) 18.sp else 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.3).sp,
-                    color = onBg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (title == "Nami Player") {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = onBg, fontWeight = FontWeight.Bold)) {
+                                append("Nami ")
+                            }
+                            withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Bold)) {
+                                append("Player")
+                            }
+                        },
+                        fontSize = 19.sp,
+                        letterSpacing = (-0.3).sp,
+                        maxLines = 1
+                    )
+                } else {
+                    Text(
+                        text = title,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp,
+                        color = onBg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!countBadge.isNullOrBlank()) {
+                    Text(
+                        text = countBadge,
+                        color = muted,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                        maxLines = 1
+                    )
+                }
             }
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    color = muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -126,8 +146,9 @@ fun NamiBrandHeader(
 }
 
 /**
- * Borderless Folder Row with neutral grey folder silhouette, red new-video badge,
- * and accent highlight when it contains the last-played video.
+ * Nami Music-Inspired Folder Row (mirrors GroupMusicCard):
+ * 60dp row with 44dp rounded obsidian thumbnail/folder well, inset hairline divider,
+ * dot-separated video/new count metadata, and compact 30dp menu button.
  */
 @Composable
 fun FolderListRow(
@@ -135,69 +156,124 @@ fun FolderListRow(
     onClick: () -> Unit,
     onMenuClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val accent = MaterialTheme.colorScheme.primary
     val onBg = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val hairline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+
+    val thumbReq = remember(folder.latestThumbnailUri, folder.bucketId) {
+        folder.latestThumbnailUri?.let { uri ->
+            ImageRequest.Builder(context)
+                .data(uri)
+                .size(160, 160)
+                .memoryCacheKey("fld_row_${folder.bucketId}_${uri.lastPathSegment}")
+                .videoFramePercent(0.15)
+                .allowHardware(true)
+                .crossfade(false)
+                .build()
+        }
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(60.dp)
+            .background(if (folder.hasLastPlayedVideo) accent.copy(alpha = 0.08f) else Color.Transparent)
+            .drawBehind {
+                val startX = 72.dp.toPx()
+                val endX = size.width - 16.dp.toPx()
+                val y = size.height - 0.5f
+                drawLine(color = hairline, start = Offset(startX, y), end = Offset(endX, y), strokeWidth = 0.8f)
+            }
             .clickable(onClick = onClick)
-            .padding(start = 18.dp, end = 6.dp, top = 11.dp, bottom = 11.dp),
+            .padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(width = 52.dp, height = 44.dp)) {
-            Icon(
-                imageVector = Icons.Rounded.Folder,
-                contentDescription = null,
-                tint = Color(0xFF62666F),
-                modifier = Modifier.fillMaxSize()
-            )
-            if (folder.newVideoCount > 0) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (thumbReq != null) {
+                AsyncImage(
+                    model = thumbReq,
+                    contentDescription = folder.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 3.dp, y = (-2).dp)
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(NamiCoral),
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.30f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (folder.newVideoCount > 99) "99" else "${folder.newVideoCount}",
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = if (folder.hasLastPlayedVideo) accent else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Folder,
+                    contentDescription = null,
+                    tint = if (folder.hasLastPlayedVideo) accent else muted,
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
 
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = folder.name,
                 color = if (folder.hasLastPlayedVideo) accent else onBg,
-                fontSize = 15.5.sp,
-                fontWeight = if (folder.hasLastPlayedVideo) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = 14.sp,
+                fontWeight = if (folder.hasLastPlayedVideo) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = if (folder.videoCount == 1) "1 video" else "${folder.videoCount} videos",
-                color = muted,
-                fontSize = 12.5.sp
-            )
+            Spacer(Modifier.height(1.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = if (folder.videoCount == 1) "1 video" else "${folder.videoCount} videos",
+                    color = muted,
+                    fontSize = 11.5.sp,
+                    maxLines = 1
+                )
+                if (folder.newVideoCount > 0) {
+                    Text(
+                        text = "· ${folder.newVideoCount} NEW",
+                        color = NamiAmber,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
         }
 
-        IconButton(onClick = onMenuClick) {
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onMenuClick),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
                 contentDescription = "Folder Options",
                 tint = muted,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
@@ -354,8 +430,9 @@ fun FolderGridCard(
 }
 
 /**
- * Clean borderless Video Row with OS-cached / smart non-black 320x180 Coil thumbnail
- * for silky 120fps scrolling even with 400+ videos.
+ * Nami Music-Inspired High-Density Video Row (mirrors AudiophileTrackRowCard):
+ * Inset hairline divider, crisp rounded 110dp 16:9 thumbnail with progress bar,
+ * dot-separated size + amber HD/4K quality micro-badge, and compact 30dp action button.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -372,41 +449,56 @@ fun VideoListRowCard(
     val accent = MaterialTheme.colorScheme.primary
     val onBg = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val hairline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+    val isUltraHd = video.width >= 1920 || video.height >= 1080
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isSelected) accent.copy(alpha = 0.14f) else Color.Transparent)
+            .background(
+                when {
+                    isSelected -> accent.copy(alpha = 0.14f)
+                    isLastPlayed -> accent.copy(alpha = 0.08f)
+                    else -> Color.Transparent
+                }
+            )
+            .drawBehind {
+                val startX = 138.dp.toPx()
+                val endX = size.width - 16.dp.toPx()
+                val y = size.height - 0.5f
+                drawLine(color = hairline, start = Offset(startX, y), end = Offset(endX, y), strokeWidth = 0.8f)
+            }
             .let { mod ->
                 if (onLongClick != null) {
                     mod.combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 } else mod.clickable(onClick = onClick)
             }
-            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (isSelectionMode) {
             Box(
                 modifier = Modifier
                     .padding(end = 10.dp)
-                    .size(22.dp)
+                    .size(20.dp)
                     .clip(CircleShape)
                     .background(if (isSelected) accent else Color.Transparent)
-                    .border(1.6.dp, if (isSelected) accent else muted, CircleShape),
+                    .border(1.5.dp, if (isSelected) accent else muted, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 if (isSelected) {
-                    Text("✓", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
         Box(
             modifier = Modifier
-                .width(126.dp)
+                .width(110.dp)
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(7.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(7.dp))
         ) {
             val rowThumbReq = remember(video.uri, video.id) {
                 ImageRequest.Builder(context)
@@ -425,76 +517,99 @@ fun VideoListRowCard(
                 modifier = Modifier.fillMaxSize()
             )
 
+            if (video.durationMs > 0L) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xCC000000))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = MediaFormatters.formatDuration(video.durationMs),
+                        color = Color.White,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
             if (video.watchProgress > 0.02f) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .height(3.dp)
+                        .height(2.5.dp)
                         .background(Color.Black.copy(alpha = 0.55f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(video.watchProgress)
-                            .height(3.dp)
+                            .height(2.5.dp)
                             .background(accent)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = video.displayName,
                 color = if (isLastPlayed) accent else onBg,
                 fontSize = 13.5.sp,
-                lineHeight = 18.sp,
-                fontWeight = if (isLastPlayed) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 3,
+                lineHeight = 17.5.sp,
+                fontWeight = if (isLastPlayed) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(3.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = if (video.durationMs > 0L) MediaFormatters.formatDuration(video.durationMs) else MediaFormatters.formatFileSize(video.sizeBytes),
+                    text = MediaFormatters.formatFileSize(video.sizeBytes),
                     color = muted,
-                    fontSize = 12.sp
+                    fontSize = 11.sp,
+                    maxLines = 1
                 )
-                if (video.width >= 1920 || video.height >= 1080) {
+                if (video.resolutionBadge.isNotBlank()) {
                     Text(
-                        text = video.resolutionBadge,
-                        color = muted,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                        text = "· ${video.resolutionBadge}",
+                        color = if (isUltraHd) NamiAmber.copy(alpha = 0.9f) else muted.copy(alpha = 0.85f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
                     )
                 }
                 if (video.watchedPositionMs > 4000L && !video.isWatched) {
                     Text(
-                        text = "${(video.watchProgress * 100).toInt()}%",
+                        text = "· ${(video.watchProgress * 100).toInt()}%",
                         color = accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
                     )
                 }
             }
         }
 
         if (!isSelectionMode) {
-            IconButton(onClick = onMenuClick) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMenuClick),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
                     contentDescription = "Options",
                     tint = muted,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }

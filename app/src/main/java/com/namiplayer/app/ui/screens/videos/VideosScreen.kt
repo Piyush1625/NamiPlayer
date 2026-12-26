@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Cast
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
@@ -70,6 +72,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -114,6 +117,7 @@ import com.namiplayer.app.ui.components.NamiBrandHeader
 import com.namiplayer.app.ui.components.NamiEmptyState
 import com.namiplayer.app.ui.components.NamiGlassChip
 import com.namiplayer.app.ui.components.NamiInlineSearchField
+import com.namiplayer.app.ui.components.NamiUnderlineTabs
 import com.namiplayer.app.ui.components.VideoGridCard
 import com.namiplayer.app.ui.components.VideoListRowCard
 import com.namiplayer.app.ui.theme.NamiAmber
@@ -148,7 +152,6 @@ fun VideosScreen(
 
     var activeFolder by remember { mutableStateOf<FolderItem?>(null) }
     var activeSeries by remember { mutableStateOf<SeriesGroup?>(null) }
-    var showBrowseDropdown by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showTopOverflow by remember { mutableStateOf(false) }
 
@@ -423,7 +426,32 @@ fun VideosScreen(
                 }
             }
         } else {
-            // ======================== HOME HUB ========================
+            // ======================== HOME HUB (NAMI MUSIC DESIGN SYSTEM) ========================
+            val tabModes = remember {
+                listOf(
+                    HomeBrowseMode.ALL_FOLDERS,
+                    HomeBrowseMode.SERIES_ANIME,
+                    HomeBrowseMode.ALL_VIDEOS,
+                    HomeBrowseMode.RECENTLY_ADDED,
+                    HomeBrowseMode.FAVORITES
+                )
+            }
+            val selectedTabIndex = remember(uiState.browseMode) {
+                tabModes.indexOf(uiState.browseMode).coerceAtLeast(0)
+            }
+            val headerTitle = when (uiState.browseMode) {
+                HomeBrowseMode.ALL_FOLDERS -> "Folders"
+                HomeBrowseMode.SERIES_ANIME -> "Series"
+                HomeBrowseMode.RECENTLY_ADDED -> "Recent"
+                HomeBrowseMode.FAVORITES -> "Favorites"
+                else -> "Videos"
+            }
+            val headerCount = when (uiState.browseMode) {
+                HomeBrowseMode.ALL_FOLDERS -> "${uiState.folders.size}"
+                HomeBrowseMode.SERIES_ANIME -> "${uiState.seriesGroups.size}"
+                else -> "${uiState.filteredVideos.size}"
+            }
+
             Column(modifier = Modifier.fillMaxSize()) {
                 if (isSelectionMode) {
                     MultiSelectTopBar(
@@ -433,7 +461,8 @@ fun VideosScreen(
                     )
                 } else {
                     NamiBrandHeader(
-                        title = "Nami Player",
+                        title = headerTitle,
+                        countBadge = headerCount,
                         middleContent = {
                             NamiInlineSearchField(
                                 query = uiState.searchQuery,
@@ -443,12 +472,18 @@ fun VideosScreen(
                             )
                         },
                         actions = {
-                            IconButton(onClick = onOpenNetwork, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Rounded.Cast, "Stream / Network", tint = onBg, modifier = Modifier.size(20.dp))
+                            IconButton(onClick = onOpenVault, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.Lock, "Private Vault", tint = onBg.copy(alpha = 0.88f), modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = onOpenPlaylists, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, "Playlists", tint = onBg.copy(alpha = 0.88f), modifier = Modifier.size(20.dp))
+                            }
+                            IconButton(onClick = onOpenNetwork, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.Cast, "Stream / Network", tint = onBg.copy(alpha = 0.88f), modifier = Modifier.size(18.dp))
                             }
                             Box {
-                                IconButton(onClick = { showTopOverflow = true }, modifier = Modifier.size(36.dp)) {
-                                    Icon(Icons.Rounded.MoreVert, "Menu", tint = onBg, modifier = Modifier.size(20.dp))
+                                IconButton(onClick = { showTopOverflow = true }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Rounded.MoreVert, "Menu", tint = onBg.copy(alpha = 0.88f), modifier = Modifier.size(19.dp))
                                 }
                                 DropdownMenu(expanded = showTopOverflow, onDismissRequest = { showTopOverflow = false }) {
                                     DropdownMenuItem(
@@ -483,49 +518,105 @@ fun VideosScreen(
                     )
                 }
 
-                // Quick-Access Pill Row
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // Signature Nami Music Slim Underline Tab Bar
+                NamiUnderlineTabs(
+                    options = listOf("Folders", "Series", "Videos", "Recent", "Favorites"),
+                    selectedIndex = selectedTabIndex,
+                    onSelected = { idx -> libraryViewModel.setBrowseMode(tabModes[idx]) },
+                    accent = accent
+                )
+
+                // Signature Nami Music Inline Utility Strip (Play all | Shuffle | Grid/List | Sort)
+                val activePlayList = if (uiState.browseMode == HomeBrowseMode.ALL_FOLDERS) uiState.videos else uiState.filteredVideos
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    item {
-                        QuickAccessPill(Icons.Rounded.Lock, muted, "Private Vault", false, onOpenVault)
+                    if (activePlayList.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onPlayVideos(activePlayList, 0) }
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, "Play all", tint = accent, modifier = Modifier.size(16.dp))
+                            Text("Play all", color = onBg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        }
+
+                        Spacer(Modifier.width(10.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onPlayVideos(activePlayList.shuffled(), 0) }
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, "Shuffle", tint = muted, modifier = Modifier.size(15.dp))
+                            Text("Shuffle", color = muted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
-                    item {
-                        QuickAccessPill(
-                            icon = Icons.Rounded.Tv,
-                            iconTint = NamiAmber,
-                            label = "Series & Anime",
-                            selected = uiState.browseMode == HomeBrowseMode.SERIES_ANIME,
-                            onClick = {
-                                libraryViewModel.setBrowseMode(
-                                    if (uiState.browseMode == HomeBrowseMode.SERIES_ANIME) HomeBrowseMode.ALL_FOLDERS
-                                    else HomeBrowseMode.SERIES_ANIME
-                                )
-                            }
+
+                    Spacer(Modifier.weight(1f))
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { libraryViewModel.toggleGridView() }
+                            .padding(horizontal = 6.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            if (uiState.isGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                            "Toggle Layout",
+                            tint = muted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (uiState.isGridView) "List" else "Grid",
+                            color = muted,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
-                    item {
-                        QuickAccessPill(
-                            icon = Icons.Rounded.History,
-                            iconTint = NamiTealPill,
-                            label = "Recently Added",
-                            selected = uiState.browseMode == HomeBrowseMode.RECENTLY_ADDED,
-                            onClick = {
-                                libraryViewModel.setBrowseMode(
-                                    if (uiState.browseMode == HomeBrowseMode.RECENTLY_ADDED) HomeBrowseMode.ALL_FOLDERS
-                                    else HomeBrowseMode.RECENTLY_ADDED
-                                )
-                            }
-                        )
-                    }
-                    item {
-                        QuickAccessPill(Icons.AutoMirrored.Rounded.PlaylistPlay, NamiRedPill, "Playlists", false, onOpenPlaylists)
-                    }
-                    item {
-                        QuickAccessPill(Icons.Rounded.Wifi, NamiGreen, "Network & SMB", false, onOpenNetwork)
+
+                    Spacer(Modifier.width(4.dp))
+
+                    Box {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { showSortMenu = true }
+                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Sort, "Sort", tint = muted, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = when (uiState.sortOption) {
+                                    VideoSortOption.DATE_DESC -> "Newest"
+                                    VideoSortOption.DATE_ASC -> "Oldest"
+                                    VideoSortOption.NAME_ASC -> "A–Z"
+                                    VideoSortOption.NAME_DESC -> "Z–A"
+                                    VideoSortOption.SIZE_DESC -> "Size"
+                                    VideoSortOption.DURATION_DESC -> "Length"
+                                    VideoSortOption.RESOLUTION_DESC -> "Quality"
+                                },
+                                color = muted,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        SortDropdownMenu(showSortMenu, uiState.sortOption, { libraryViewModel.setSortOption(it); showSortMenu = false }, { showSortMenu = false })
                     }
                 }
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
                 if (settings.showRecentlyPlayed && uiState.continueWatching.isNotEmpty() && uiState.searchQuery.isBlank() && uiState.browseMode == HomeBrowseMode.ALL_FOLDERS) {
                     RecentlyPlayedStrip(
@@ -535,49 +626,6 @@ fun VideosScreen(
                             onPlayVideos(uiState.videos, idx)
                         }
                     )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box {
-                        Row(
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showBrowseDropdown = true }.padding(horizontal = 4.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(uiState.browseMode.label, color = muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = muted, modifier = Modifier.size(18.dp))
-                        }
-                        DropdownMenu(expanded = showBrowseDropdown, onDismissRequest = { showBrowseDropdown = false }) {
-                            HomeBrowseMode.entries.forEach { mode ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = mode.label,
-                                            color = if (uiState.browseMode == mode) accent else onBg,
-                                            fontWeight = if (uiState.browseMode == mode) FontWeight.SemiBold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = { libraryViewModel.setBrowseMode(mode); showBrowseDropdown = false }
-                                )
-                            }
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { libraryViewModel.toggleGridView() }, modifier = Modifier.size(36.dp)) {
-                            Icon(if (uiState.isGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, "Toggle View", tint = muted, modifier = Modifier.size(21.dp))
-                        }
-                        Box {
-                            IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Rounded.SwapVert, "Sort", tint = muted, modifier = Modifier.size(21.dp))
-                            }
-                            SortDropdownMenu(showSortMenu, uiState.sortOption, { libraryViewModel.setSortOption(it); showSortMenu = false }, { showSortMenu = false })
-                        }
-                    }
                 }
 
                 when (uiState.browseMode) {

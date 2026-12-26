@@ -75,6 +75,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,6 +108,7 @@ import com.namiplayer.app.ui.components.NamiGlassChip
 import com.namiplayer.app.ui.components.NamiRadioDot
 import com.namiplayer.app.ui.components.NamiSlimSlider
 import com.namiplayer.app.ui.components.NamiSwitch
+import com.namiplayer.app.ui.components.NamiUnderlineTabs
 import com.namiplayer.app.ui.theme.OledBorder
 import com.namiplayer.app.ui.theme.OledSurface
 import com.namiplayer.app.ui.theme.TextPrimary
@@ -143,6 +145,7 @@ fun SettingsScreen(
     val libraryState by libraryViewModel.uiState.collectAsState()
     val accent = MaterialTheme.colorScheme.primary
     var activeDialog by remember { mutableStateOf(SettingsDialog.NONE) }
+    var selectedSectionTab by remember { mutableIntStateOf(0) } // 0=All, 1=Playback, 2=Audio, 3=Interface & Data
 
     val maxHz = remember(context) {
         (context as? Activity)?.let { RefreshRateMatcher.getMaxSupportedRefreshRate(it) } ?: 60f
@@ -169,27 +172,44 @@ fun SettingsScreen(
         AppThemeMode.LIGHT -> "Light"
     }
 
+    val showFiles = selectedSectionTab == 0 || selectedSectionTab == 3
+    val showPlayback = selectedSectionTab == 0 || selectedSectionTab == 1
+    val showAudioMedia = selectedSectionTab == 0 || selectedSectionTab == 2
+    val showInterfaceData = selectedSectionTab == 0 || selectedSectionTab == 3
+
     Column(modifier = Modifier.fillMaxSize()) {
-        NamiBrandHeader(title = "Settings")
+        NamiBrandHeader(
+            title = "Settings",
+            countBadge = "v${BuildConfig.VERSION_NAME}"
+        )
+
+        NamiUnderlineTabs(
+            options = listOf("All", "Playback", "Audio", "App"),
+            selectedIndex = selectedSectionTab,
+            onSelected = { selectedSectionTab = it },
+            accent = accent
+        )
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 56.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 56.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             // ======================== HERO STATUS CARD ========================
-            item(key = "hero_card") {
-                SettingsHeroCard(
-                    themeLabel = themeShortLabel,
-                    accentColor = Color(settings.accentColor.colorHex),
-                    decoderShortLabel = settings.decoderMode.shortLabel,
-                    refreshHz = maxHz.roundToInt(),
-                    highRefreshEnabled = settings.highRefreshRate120Hz,
-                    accent = accent,
-                    onOpenAppearance = { activeDialog = SettingsDialog.APPEARANCE },
-                    onOpenDecoder = { activeDialog = SettingsDialog.DECODER },
-                    onToggleRefresh = { settingsViewModel.setHighRefreshRate120Hz(!settings.highRefreshRate120Hz) }
-                )
+            if (selectedSectionTab == 0) {
+                item(key = "hero_card") {
+                    SettingsHeroCard(
+                        themeLabel = themeShortLabel,
+                        accentColor = Color(settings.accentColor.colorHex),
+                        decoderShortLabel = settings.decoderMode.shortLabel,
+                        refreshHz = maxHz.roundToInt(),
+                        highRefreshEnabled = settings.highRefreshRate120Hz,
+                        accent = accent,
+                        onOpenAppearance = { activeDialog = SettingsDialog.APPEARANCE },
+                        onOpenDecoder = { activeDialog = SettingsDialog.DECODER },
+                        onToggleRefresh = { settingsViewModel.setHighRefreshRate120Hz(!settings.highRefreshRate120Hz) }
+                    )
+                }
             }
 
             if (!backupMessage.isNullOrBlank()) {
@@ -225,338 +245,346 @@ fun SettingsScreen(
             }
 
             // ======================== FILES & LIBRARY ========================
-            item(key = "sec_files") {
-                SettingsSectionHeader(title = "Files & Library", badge = "Storage")
-            }
-            item(key = "card_files") {
-                SettingsGroupCard {
-                    SettingsClickRow(
-                        icon = Icons.Rounded.VisibilityOff,
-                        title = "Folder Blacklist",
-                        subtitle = "Hide unwanted folders from your media library",
-                        valueBadge = if (libraryState.hiddenFolders.isEmpty()) "None" else "${libraryState.hiddenFolders.size} hidden",
-                        onClick = { activeDialog = SettingsDialog.BLACKLIST }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Description,
-                        title = "Show hidden files",
-                        subtitle = "Include dot-prefixed media items returned by MediaStore",
-                        checked = settings.showHiddenFiles,
-                        onCheckedChange = { settingsViewModel.setShowHiddenFiles(it) }
-                    )
+            if (showFiles) {
+                item(key = "sec_files") {
+                    SettingsSectionHeader(title = "Files & Library", badge = "Storage")
+                }
+                item(key = "card_files") {
+                    SettingsGroupCard {
+                        SettingsClickRow(
+                            icon = Icons.Rounded.VisibilityOff,
+                            title = "Folder Blacklist",
+                            subtitle = "Hide unwanted folders from your media library",
+                            valueBadge = if (libraryState.hiddenFolders.isEmpty()) "None" else "${libraryState.hiddenFolders.size} hidden",
+                            onClick = { activeDialog = SettingsDialog.BLACKLIST }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Description,
+                            title = "Show hidden files",
+                            subtitle = "Include dot-prefixed media items returned by MediaStore",
+                            checked = settings.showHiddenFiles,
+                            onCheckedChange = { settingsViewModel.setShowHiddenFiles(it) }
+                        )
+                    }
                 }
             }
 
             // ======================== PLAYBACK ========================
-            item(key = "sec_playback") {
-                SettingsSectionHeader(title = "Playback", badge = "Video Engine")
-            }
-            item(key = "card_playback") {
-                SettingsGroupCard {
-                    SettingsClickRow(
-                        icon = Icons.Rounded.Replay,
-                        title = "Resume playback",
-                        subtitle = "Behavior when reopening a partially watched video",
-                        valueBadge = settings.resumePlaybackMode.label.substringBefore(" "),
-                        onClick = { activeDialog = SettingsDialog.RESUME_MODE }
-                    )
-                    SettingsInsetDivider()
-                    SettingsClickRow(
-                        icon = Icons.Rounded.ScreenRotation,
-                        title = "Default orientation",
-                        subtitle = settings.defaultOrientation.label,
-                        valueBadge = when (settings.defaultOrientation) {
-                            DefaultOrientationMode.AUTO_SENSOR -> "Sensor"
-                            DefaultOrientationMode.MATCH_VIDEO -> "Match"
-                            DefaultOrientationMode.LANDSCAPE -> "Land"
-                            DefaultOrientationMode.PORTRAIT -> "Port"
-                        },
-                        onClick = { activeDialog = SettingsDialog.ORIENTATION }
-                    )
-                    SettingsInsetDivider()
-                    SettingsClickRow(
-                        icon = Icons.Rounded.Forward10,
-                        title = "Skip & rewind interval",
-                        subtitle = "Step duration for double-tap and seek buttons",
-                        valueBadge = "${settings.doubleTapSeekSeconds}s",
-                        onClick = { activeDialog = SettingsDialog.SEEK_STEP }
-                    )
-                    SettingsInsetDivider()
-                    SettingsClickRow(
-                        icon = Icons.Rounded.BatteryStd,
-                        title = "HUD status overlays",
-                        subtitle = displaySummary,
-                        onClick = { activeDialog = SettingsDialog.DISPLAY_DURING_PLAYBACK }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.SkipNext,
-                        title = "Autoplay next episode",
-                        subtitle = "Continue automatically through queue; exit when off",
-                        checked = settings.autoPlayNext,
-                        onCheckedChange = { settingsViewModel.setAutoPlayNext(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.PictureInPictureAlt,
-                        title = "Auto Picture-in-Picture",
-                        subtitle = "Shrink into floating PiP when switching apps",
-                        checked = settings.autoPipOnHome,
-                        onCheckedChange = { settingsViewModel.setAutoPip(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.AutoMode,
-                        title = "Auto refresh-rate matching",
-                        subtitle = "Sync display Hz to 24 / 25 / 30 / 60 fps cinema cadence",
-                        checked = settings.autoRefreshRateMatch,
-                        onCheckedChange = { settingsViewModel.setAutoRefreshRateMatch(it) }
-                    )
+            if (showPlayback) {
+                item(key = "sec_playback") {
+                    SettingsSectionHeader(title = "Playback", badge = "Video Engine")
                 }
-            }
-
-            // ======================== MEMORY & PREFERENCES ========================
-            item(key = "sec_memory") {
-                SettingsSectionHeader(title = "Playback Memory", badge = "Per-Video & Global")
-            }
-            item(key = "card_memory") {
-                SettingsGroupCard {
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.History,
-                        title = "Remember per-video settings",
-                        subtitle = "Keep speed, aspect, audio/sub sync & dual subs per video",
-                        checked = settings.rememberPerVideoSettings,
-                        onCheckedChange = { settingsViewModel.setRememberPerVideoSettings(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Brightness6,
-                        title = "Remember brightness",
-                        subtitle = "Persist custom player brightness instead of system level",
-                        checked = settings.rememberBrightness,
-                        onCheckedChange = { settingsViewModel.setRememberBrightness(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Headphones,
-                        title = "Remember background play",
-                        subtitle = "Hand off video audio to background playback on exit",
-                        checked = settings.rememberBackgroundPlay,
-                        onCheckedChange = { settingsViewModel.setRememberBackgroundPlay(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.AspectRatio,
-                        title = "Remember aspect ratio",
-                        subtitle = "Reuse your preferred crop/fit ratio across videos",
-                        checked = settings.rememberAspectRatio,
-                        onCheckedChange = { settingsViewModel.setRememberAspectRatio(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Speed,
-                        title = "Remember playback speed",
-                        subtitle = "Keep your last selected playback speed for all videos",
-                        checked = settings.rememberSpeed,
-                        onCheckedChange = { settingsViewModel.setRememberSpeed(it) }
-                    )
+                item(key = "card_playback") {
+                    SettingsGroupCard {
+                        SettingsClickRow(
+                            icon = Icons.Rounded.Replay,
+                            title = "Resume playback",
+                            subtitle = "Behavior when reopening a partially watched video",
+                            valueBadge = settings.resumePlaybackMode.label.substringBefore(" "),
+                            onClick = { activeDialog = SettingsDialog.RESUME_MODE }
+                        )
+                        SettingsInsetDivider()
+                        SettingsClickRow(
+                            icon = Icons.Rounded.ScreenRotation,
+                            title = "Default orientation",
+                            subtitle = settings.defaultOrientation.label,
+                            valueBadge = when (settings.defaultOrientation) {
+                                DefaultOrientationMode.AUTO_SENSOR -> "Sensor"
+                                DefaultOrientationMode.MATCH_VIDEO -> "Match"
+                                DefaultOrientationMode.LANDSCAPE -> "Land"
+                                DefaultOrientationMode.PORTRAIT -> "Port"
+                            },
+                            onClick = { activeDialog = SettingsDialog.ORIENTATION }
+                        )
+                        SettingsInsetDivider()
+                        SettingsClickRow(
+                            icon = Icons.Rounded.Forward10,
+                            title = "Skip & rewind interval",
+                            subtitle = "Step duration for double-tap and seek buttons",
+                            valueBadge = "${settings.doubleTapSeekSeconds}s",
+                            onClick = { activeDialog = SettingsDialog.SEEK_STEP }
+                        )
+                        SettingsInsetDivider()
+                        SettingsClickRow(
+                            icon = Icons.Rounded.BatteryStd,
+                            title = "HUD status overlays",
+                            subtitle = displaySummary,
+                            onClick = { activeDialog = SettingsDialog.DISPLAY_DURING_PLAYBACK }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.SkipNext,
+                            title = "Autoplay next episode",
+                            subtitle = "Continue automatically through queue; exit when off",
+                            checked = settings.autoPlayNext,
+                            onCheckedChange = { settingsViewModel.setAutoPlayNext(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.PictureInPictureAlt,
+                            title = "Auto Picture-in-Picture",
+                            subtitle = "Shrink into floating PiP when switching apps",
+                            checked = settings.autoPipOnHome,
+                            onCheckedChange = { settingsViewModel.setAutoPip(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.AutoMode,
+                            title = "Auto refresh-rate matching",
+                            subtitle = "Sync display Hz to 24 / 25 / 30 / 60 fps cinema cadence",
+                            checked = settings.autoRefreshRateMatch,
+                            onCheckedChange = { settingsViewModel.setAutoRefreshRateMatch(it) }
+                        )
+                    }
                 }
-            }
 
-            // ======================== GESTURES & CONTROLS ========================
-            item(key = "sec_gestures") {
-                SettingsSectionHeader(title = "Gestures & Tactile Feel", badge = "Controls")
-            }
-            item(key = "card_gestures") {
-                SettingsGroupCard {
-                    SettingsClickRow(
-                        icon = Icons.Rounded.TouchApp,
-                        title = "Gesture controls & zones",
-                        subtitle = "Zone ${settings.doubleTapSeekZonePercent}% • Hold: ${settings.longPressAction.label}",
-                        valueBadge = String.format(Locale.US, "%.1fx", settings.swipeSensitivity),
-                        onClick = { activeDialog = SettingsDialog.GESTURE_CONTROLS }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.TouchApp,
-                        title = "Haptic micro-feedback",
-                        subtitle = "Crisp tactile clicks on skips, lock, toggles & fine scrub",
-                        checked = settings.hapticFeedbackEnabled,
-                        onCheckedChange = { settingsViewModel.setHapticFeedbackEnabled(it) }
-                    )
+                // ======================== MEMORY & PREFERENCES ========================
+                item(key = "sec_memory") {
+                    SettingsSectionHeader(title = "Playback Memory", badge = "Per-Video & Global")
+                }
+                item(key = "card_memory") {
+                    SettingsGroupCard {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.History,
+                            title = "Remember per-video settings",
+                            subtitle = "Keep speed, aspect, audio/sub sync & dual subs per video",
+                            checked = settings.rememberPerVideoSettings,
+                            onCheckedChange = { settingsViewModel.setRememberPerVideoSettings(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Brightness6,
+                            title = "Remember brightness",
+                            subtitle = "Persist custom player brightness instead of system level",
+                            checked = settings.rememberBrightness,
+                            onCheckedChange = { settingsViewModel.setRememberBrightness(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Headphones,
+                            title = "Remember background play",
+                            subtitle = "Hand off video audio to background playback on exit",
+                            checked = settings.rememberBackgroundPlay,
+                            onCheckedChange = { settingsViewModel.setRememberBackgroundPlay(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.AspectRatio,
+                            title = "Remember aspect ratio",
+                            subtitle = "Reuse your preferred crop/fit ratio across videos",
+                            checked = settings.rememberAspectRatio,
+                            onCheckedChange = { settingsViewModel.setRememberAspectRatio(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Speed,
+                            title = "Remember playback speed",
+                            subtitle = "Keep your last selected playback speed for all videos",
+                            checked = settings.rememberSpeed,
+                            onCheckedChange = { settingsViewModel.setRememberSpeed(it) }
+                        )
+                    }
+                }
+
+                // ======================== GESTURES & CONTROLS ========================
+                item(key = "sec_gestures") {
+                    SettingsSectionHeader(title = "Gestures & Tactile Feel", badge = "Controls")
+                }
+                item(key = "card_gestures") {
+                    SettingsGroupCard {
+                        SettingsClickRow(
+                            icon = Icons.Rounded.TouchApp,
+                            title = "Gesture controls & zones",
+                            subtitle = "Zone ${settings.doubleTapSeekZonePercent}% • Hold: ${settings.longPressAction.label}",
+                            valueBadge = String.format(Locale.US, "%.1fx", settings.swipeSensitivity),
+                            onClick = { activeDialog = SettingsDialog.GESTURE_CONTROLS }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.TouchApp,
+                            title = "Haptic micro-feedback",
+                            subtitle = "Crisp tactile clicks on skips, lock, toggles & fine scrub",
+                            checked = settings.hapticFeedbackEnabled,
+                            onCheckedChange = { settingsViewModel.setHapticFeedbackEnabled(it) }
+                        )
+                    }
                 }
             }
 
             // ======================== DECODER, AUDIO & SUBTITLES ========================
-            item(key = "sec_media") {
-                SettingsSectionHeader(title = "Decoder, Audio & Subtitles", badge = "Tracks")
-            }
-            item(key = "card_media") {
-                SettingsGroupCard {
-                    SettingsClickRow(
-                        icon = Icons.Rounded.Memory,
-                        title = "Decoder engine",
-                        subtitle = settings.decoderMode.description,
-                        valueBadge = settings.decoderMode.shortLabel,
-                        onClick = { activeDialog = SettingsDialog.DECODER }
-                    )
-                    SettingsInsetDivider()
-                    SettingsClickRow(
-                        icon = Icons.Rounded.Language,
-                        title = "Preferred audio language",
-                        subtitle = "Auto-select matching audio track when available",
-                        valueBadge = MediaFormatters.languageDisplayName(settings.preferredAudioLanguage),
-                        onClick = { activeDialog = SettingsDialog.AUDIO_LANG }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.ClosedCaption,
-                        title = "Show subtitles by default",
-                        subtitle = "Automatically enable embedded or sidecar captions",
-                        checked = settings.showSubtitlesByDefault,
-                        onCheckedChange = { settingsViewModel.setShowSubtitlesByDefault(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsClickRow(
-                        icon = Icons.Rounded.Language,
-                        title = "Preferred subtitle language",
-                        subtitle = "Auto-select matching caption track when available",
-                        valueBadge = MediaFormatters.languageDisplayName(settings.preferredSubtitleLanguage),
-                        onClick = { activeDialog = SettingsDialog.SUBTITLE_LANG }
-                    )
-                    SettingsInsetDivider()
-                    SettingsClickRow(
-                        icon = Icons.Rounded.CameraAlt,
-                        title = "Screenshot capture",
-                        subtitle = "${settings.screenshotPrefix}_*.${settings.screenshotFormat.ext}",
-                        valueBadge = settings.screenshotFormat.ext.uppercase(),
-                        onClick = { activeDialog = SettingsDialog.SCREENSHOT_CONFIG }
-                    )
+            if (showAudioMedia) {
+                item(key = "sec_media") {
+                    SettingsSectionHeader(title = "Decoder, Audio & Subtitles", badge = "Tracks")
                 }
-            }
+                item(key = "card_media") {
+                    SettingsGroupCard {
+                        SettingsClickRow(
+                            icon = Icons.Rounded.Memory,
+                            title = "Decoder engine",
+                            subtitle = settings.decoderMode.description,
+                            valueBadge = settings.decoderMode.shortLabel,
+                            onClick = { activeDialog = SettingsDialog.DECODER }
+                        )
+                        SettingsInsetDivider()
+                        SettingsClickRow(
+                            icon = Icons.Rounded.Language,
+                            title = "Preferred audio language",
+                            subtitle = "Auto-select matching audio track when available",
+                            valueBadge = MediaFormatters.languageDisplayName(settings.preferredAudioLanguage),
+                            onClick = { activeDialog = SettingsDialog.AUDIO_LANG }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.ClosedCaption,
+                            title = "Show subtitles by default",
+                            subtitle = "Automatically enable embedded or sidecar captions",
+                            checked = settings.showSubtitlesByDefault,
+                            onCheckedChange = { settingsViewModel.setShowSubtitlesByDefault(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsClickRow(
+                            icon = Icons.Rounded.Language,
+                            title = "Preferred subtitle language",
+                            subtitle = "Auto-select matching caption track when available",
+                            valueBadge = MediaFormatters.languageDisplayName(settings.preferredSubtitleLanguage),
+                            onClick = { activeDialog = SettingsDialog.SUBTITLE_LANG }
+                        )
+                        SettingsInsetDivider()
+                        SettingsClickRow(
+                            icon = Icons.Rounded.CameraAlt,
+                            title = "Screenshot capture",
+                            subtitle = "${settings.screenshotPrefix}_*.${settings.screenshotFormat.ext}",
+                            valueBadge = settings.screenshotFormat.ext.uppercase(),
+                            onClick = { activeDialog = SettingsDialog.SCREENSHOT_CONFIG }
+                        )
+                    }
+                }
 
-            // ======================== MUSIC ENGINE ========================
-            item(key = "sec_music") {
-                SettingsSectionHeader(title = "Music Engine", badge = "Audiophile")
-            }
-            item(key = "card_music") {
-                SettingsGroupCard {
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.MusicNote,
-                        title = "Show Nami Music tab",
-                        subtitle = "Dedicated hi-res offline music library & player",
-                        checked = settings.showMusicTab,
-                        onCheckedChange = { settingsViewModel.setShowMusicTab(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Checkroom,
-                        title = "Dynamic album-art OLED glow",
-                        subtitle = "Ambient artwork palette halo behind Now Playing",
-                        checked = settings.dynamicMusicGlow,
-                        onCheckedChange = { settingsViewModel.setDynamicMusicGlow(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Equalizer,
-                        title = "ReplayGain normalization",
-                        subtitle = "Read FLAC/ID3 ReplayGain tags to balance track volume",
-                        checked = settings.equalizerConfig.replayGainEnabled,
-                        onCheckedChange = { settingsViewModel.setReplayGainEnabled(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Bedtime,
-                        title = "Sleep timer 15s smooth fade-out",
-                        subtitle = "Gradually lower volume before sleep timer pauses",
-                        checked = settings.sleepTimerFadeOut,
-                        onCheckedChange = { settingsViewModel.setSleepTimerFadeOut(it) }
-                    )
+                // ======================== MUSIC ENGINE ========================
+                item(key = "sec_music") {
+                    SettingsSectionHeader(title = "Music Engine", badge = "Audiophile")
+                }
+                item(key = "card_music") {
+                    SettingsGroupCard {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Show Nami Music tab",
+                            subtitle = "Dedicated hi-res offline music library & player",
+                            checked = settings.showMusicTab,
+                            onCheckedChange = { settingsViewModel.setShowMusicTab(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Checkroom,
+                            title = "Dynamic album-art OLED glow",
+                            subtitle = "Ambient artwork palette halo behind Now Playing",
+                            checked = settings.dynamicMusicGlow,
+                            onCheckedChange = { settingsViewModel.setDynamicMusicGlow(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Equalizer,
+                            title = "ReplayGain normalization",
+                            subtitle = "Read FLAC/ID3 ReplayGain tags to balance track volume",
+                            checked = settings.equalizerConfig.replayGainEnabled,
+                            onCheckedChange = { settingsViewModel.setReplayGainEnabled(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Bedtime,
+                            title = "Sleep timer 15s smooth fade-out",
+                            subtitle = "Gradually lower volume before sleep timer pauses",
+                            checked = settings.sleepTimerFadeOut,
+                            onCheckedChange = { settingsViewModel.setSleepTimerFadeOut(it) }
+                        )
+                    }
                 }
             }
 
             // ======================== DISPLAY & NAVIGATION ========================
-            item(key = "sec_display") {
-                SettingsSectionHeader(title = "Display & Navigation", badge = "Interface")
-            }
-            item(key = "card_display") {
-                SettingsGroupCard {
-                    SettingsClickRow(
-                        icon = Icons.Rounded.Checkroom,
-                        title = "Appearance & Accent",
-                        subtitle = "${settings.themeMode.label} • ${settings.accentColor.label}",
-                        valueBadge = themeShortLabel,
-                        onClick = { activeDialog = SettingsDialog.APPEARANCE }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Speed,
-                        title = "120Hz Ultra-Smooth UI",
-                        subtitle = if (maxHz >= 90f) {
-                            "${maxHz.roundToInt()}Hz display detected • Locks peak refresh rate"
-                        } else {
-                            "Prefer highest supported screen refresh rate"
-                        },
-                        checked = settings.highRefreshRate120Hz,
-                        onCheckedChange = { settingsViewModel.setHighRefreshRate120Hz(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Dns,
-                        title = "Show Network & SMB tab",
-                        subtitle = "Direct SMB/NAS, WebDAV, DLNA & Wi-Fi transfer tab",
-                        checked = settings.showNetworkTab,
-                        onCheckedChange = { settingsViewModel.setShowNetworkTab(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.History,
-                        title = "Show Recently Played",
-                        subtitle = "Display quick continue-watching shortcuts in library",
-                        checked = settings.showRecentlyPlayed,
-                        onCheckedChange = { settingsViewModel.setShowRecentlyPlayed(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.PlayCircleOutline,
-                        title = "Floating resume button",
-                        subtitle = "Quick-resume FAB for your last played video",
-                        checked = settings.showFloatingPlayButton,
-                        onCheckedChange = { settingsViewModel.setShowFloatingPlayButton(it) }
-                    )
+            if (showInterfaceData) {
+                item(key = "sec_display") {
+                    SettingsSectionHeader(title = "Display & Navigation", badge = "Interface")
                 }
-            }
+                item(key = "card_display") {
+                    SettingsGroupCard {
+                        SettingsClickRow(
+                            icon = Icons.Rounded.Checkroom,
+                            title = "Appearance & Accent",
+                            subtitle = "${settings.themeMode.label} • ${settings.accentColor.label}",
+                            valueBadge = themeShortLabel,
+                            onClick = { activeDialog = SettingsDialog.APPEARANCE }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Speed,
+                            title = "120Hz Ultra-Smooth UI",
+                            subtitle = if (maxHz >= 90f) {
+                                "${maxHz.roundToInt()}Hz display detected • Locks peak refresh rate"
+                            } else {
+                                "Prefer highest supported screen refresh rate"
+                            },
+                            checked = settings.highRefreshRate120Hz,
+                            onCheckedChange = { settingsViewModel.setHighRefreshRate120Hz(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Dns,
+                            title = "Show Network & SMB tab",
+                            subtitle = "Direct SMB/NAS, WebDAV, DLNA & Wi-Fi transfer tab",
+                            checked = settings.showNetworkTab,
+                            onCheckedChange = { settingsViewModel.setShowNetworkTab(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.History,
+                            title = "Show Recently Played",
+                            subtitle = "Display quick continue-watching shortcuts in library",
+                            checked = settings.showRecentlyPlayed,
+                            onCheckedChange = { settingsViewModel.setShowRecentlyPlayed(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.PlayCircleOutline,
+                            title = "Floating resume button",
+                            subtitle = "Quick-resume FAB for your last played video",
+                            checked = settings.showFloatingPlayButton,
+                            onCheckedChange = { settingsViewModel.setShowFloatingPlayButton(it) }
+                        )
+                    }
+                }
 
-            // ======================== PRIVACY & BACKUP ========================
-            item(key = "sec_privacy") {
-                SettingsSectionHeader(title = "Privacy & Backup", badge = "Vault & Data")
-            }
-            item(key = "card_privacy") {
-                SettingsGroupCard {
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Fingerprint,
-                        title = "Private Vault biometric unlock",
-                        subtitle = "Unlock AES-256 vault with fingerprint or face",
-                        checked = settings.vaultBiometricEnabled,
-                        onCheckedChange = { settingsViewModel.setVaultBiometric(it) }
-                    )
-                    SettingsInsetDivider()
-                    SettingsClickRow(
-                        icon = Icons.Rounded.FileDownload,
-                        title = "Export backup (.nami)",
-                        subtitle = "Save playlists, bookmarks, EQ & all preferences",
-                        valueBadge = "Export",
-                        onClick = { backupExportLauncher.launch("namiplayer_backup.nami") }
-                    )
-                    SettingsInsetDivider()
-                    SettingsClickRow(
-                        icon = Icons.Rounded.FileOpen,
-                        title = "Restore backup (.nami)",
-                        subtitle = "Import preferences, EQ profiles, playlists & bookmarks",
-                        valueBadge = "Import",
-                        onClick = { backupImportLauncher.launch(arrayOf("*/*")) }
-                    )
+                // ======================== PRIVACY & BACKUP ========================
+                item(key = "sec_privacy") {
+                    SettingsSectionHeader(title = "Privacy & Backup", badge = "Vault & Data")
+                }
+                item(key = "card_privacy") {
+                    SettingsGroupCard {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Fingerprint,
+                            title = "Private Vault biometric unlock",
+                            subtitle = "Unlock AES-256 vault with fingerprint or face",
+                            checked = settings.vaultBiometricEnabled,
+                            onCheckedChange = { settingsViewModel.setVaultBiometric(it) }
+                        )
+                        SettingsInsetDivider()
+                        SettingsClickRow(
+                            icon = Icons.Rounded.FileDownload,
+                            title = "Export backup (.nami)",
+                            subtitle = "Save playlists, bookmarks, EQ & all preferences",
+                            valueBadge = "Export",
+                            onClick = { backupExportLauncher.launch("namiplayer_backup.nami") }
+                        )
+                        SettingsInsetDivider()
+                        SettingsClickRow(
+                            icon = Icons.Rounded.FileOpen,
+                            title = "Restore backup (.nami)",
+                            subtitle = "Import preferences, EQ profiles, playlists & bookmarks",
+                            valueBadge = "Import",
+                            onClick = { backupImportLauncher.launch(arrayOf("*/*")) }
+                        )
+                    }
                 }
             }
 

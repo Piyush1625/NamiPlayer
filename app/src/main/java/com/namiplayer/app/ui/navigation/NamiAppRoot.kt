@@ -289,50 +289,36 @@ fun NamiAppRoot(
         }
         SubOverlay.PLAYLISTS -> {
             val playlistLibraryState by libraryViewModel.uiState.collectAsState()
-            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { activeOverlay = SubOverlay.NONE }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = MaterialTheme.colorScheme.onBackground)
-                    }
-                    Text("Playlists & History", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
-                }
-                Box(Modifier.weight(1f)) {
-                    PlaylistsScreen(
-                        uiState = playlistLibraryState,
-                        libraryViewModel = libraryViewModel,
-                        onPlayVideos = { list, idx -> launchVideos(list, idx) },
-                        onPlayUris = { uris, titles, idx -> launchUris(uris, titles, idx) }
-                    )
-                }
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
+                PlaylistsScreen(
+                    uiState = playlistLibraryState,
+                    libraryViewModel = libraryViewModel,
+                    onPlayVideos = { list, idx -> launchVideos(list, idx) },
+                    onPlayUris = { uris, titles, idx -> launchUris(uris, titles, idx) },
+                    onBack = { activeOverlay = SubOverlay.NONE }
+                )
             }
             return
         }
         SubOverlay.NETWORK -> {
-            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { activeOverlay = SubOverlay.NONE }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = MaterialTheme.colorScheme.onBackground)
-                    }
-                    Text("Network & Wi-Fi Transfer", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
-                }
-                Box(Modifier.weight(1f)) {
-                    NetworkScreen(
-                        networkViewModel = networkViewModel,
-                        onPlayStream = { uri, title, user, pass, headers ->
-                            context.startActivity(
-                                PlayerActivity.createIntent(
-                                    context = context,
-                                    uris = listOf(uri),
-                                    titles = listOf(title),
-                                    startIndex = 0,
-                                    authUser = user,
-                                    authPass = pass,
-                                    customHeaders = headers
-                                )
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
+                NetworkScreen(
+                    networkViewModel = networkViewModel,
+                    onPlayStream = { uri, title, user, pass, headers ->
+                        context.startActivity(
+                            PlayerActivity.createIntent(
+                                context = context,
+                                uris = listOf(uri),
+                                titles = listOf(title),
+                                startIndex = 0,
+                                authUser = user,
+                                authPass = pass,
+                                customHeaders = headers
                             )
-                        }
-                    )
-                }
+                        )
+                    },
+                    onBack = { activeOverlay = SubOverlay.NONE }
+                )
             }
             return
         }
@@ -354,12 +340,12 @@ fun NamiAppRoot(
         }
     }
 
-    val barContainerColor = if (currentTab == MainTab.MUSIC) Color(0xFF0A0A0C) else MaterialTheme.colorScheme.surface
-    val barActiveContent = if (currentTab == MainTab.MUSIC) Color.White else MaterialTheme.colorScheme.onSurface
+    val barContainerColor = MaterialTheme.colorScheme.surface
+    val barActiveContent = MaterialTheme.colorScheme.onSurface
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = if (currentTab == MainTab.MUSIC) Color.Black else MaterialTheme.colorScheme.background,
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 Column(
@@ -376,12 +362,12 @@ fun NamiAppRoot(
                         onExpandVideo = { expandMiniVideoToFullscreen() }
                     )
 
-                    // Minimal Clean Bottom Navigation (Video | Music | Network | Settings)
-                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    // Unified Nami Music-Inspired Bottom Navigation Bar
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                            .padding(vertical = 6.dp, horizontal = 8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -398,7 +384,7 @@ fun NamiAppRoot(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         if (currentTab != tab && settings.hapticFeedbackEnabled) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -408,17 +394,25 @@ fun NamiAppRoot(
                                     .padding(vertical = 3.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Icon(
-                                    imageVector = if (selected) tab.filledIcon else tab.outlinedIcon,
-                                    contentDescription = tab.label,
-                                    tint = iconTint,
-                                    modifier = Modifier.size(21.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
+                                        .padding(horizontal = 14.dp, vertical = 3.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) tab.filledIcon else tab.outlinedIcon,
+                                        contentDescription = tab.label,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = tab.label,
                                     fontSize = 10.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = labelTint,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis

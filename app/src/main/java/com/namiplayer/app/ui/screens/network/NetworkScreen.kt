@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -60,6 +62,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -86,10 +90,14 @@ import com.namiplayer.app.viewmodel.NetworkViewModel
 @Composable
 fun NetworkScreen(
     networkViewModel: NetworkViewModel,
-    onPlayStream: (Uri, String, String, String, String) -> Unit
+    onPlayStream: (Uri, String, String, String, String) -> Unit,
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val accent = MaterialTheme.colorScheme.primary
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val hairline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
     val sources by networkViewModel.savedSources.collectAsState()
     val browserState by networkViewModel.browserState.collectAsState()
     val wifiStatus by networkViewModel.wifiStatus.collectAsState()
@@ -147,15 +155,20 @@ fun NetworkScreen(
                     OutlinedButton(onClick = { networkViewModel.closeBrowser() }) { Text("Back to Network Hub") }
                 }
             } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                LazyColumn(contentPadding = PaddingValues(top = 2.dp, bottom = 120.dp)) {
                     items(browserState.entries, key = { it.fullUrl }) { entry ->
-                        Surface(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .height(58.dp)
+                                .drawBehind {
+                                    drawLine(
+                                        color = hairline,
+                                        start = Offset(68.dp.toPx(), size.height - 0.5f),
+                                        end = Offset(size.width - 16.dp.toPx(), size.height - 0.5f),
+                                        strokeWidth = 0.8f
+                                    )
+                                }
                                 .clickable {
                                     if (entry.isDirectory) {
                                         networkViewModel.navigateIntoDirectory(entry)
@@ -168,31 +181,41 @@ fun NetworkScreen(
                                             source.customHeaders
                                         )
                                     }
-                                },
-                            color = OledCard,
-                            border = BorderStroke(0.8.dp, OledBorder),
-                            shape = RoundedCornerShape(14.dp)
+                                }
+                                .padding(start = 16.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (entry.isDirectory) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Videocam,
                                     contentDescription = null,
-                                    tint = if (entry.isDirectory) accent else Color.White
+                                    tint = if (entry.isDirectory) accent else onBg,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(entry.name, color = TextPrimary, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (!entry.isDirectory && entry.sizeBytes > 0) {
-                                        Text(MediaFormatters.formatFileSize(entry.sizeBytes), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                    }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.name, color = onBg, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (!entry.isDirectory && entry.sizeBytes > 0) {
+                                    Text(MediaFormatters.formatFileSize(entry.sizeBytes), fontSize = 11.sp, color = muted)
                                 }
-                                if (!entry.isDirectory) {
-                                    IconButton(onClick = { networkViewModel.downloadRemoteFile(entry) }) {
-                                        Icon(Icons.Rounded.CloudDownload, "Download from NAS", tint = accent)
-                                    }
+                            }
+                            if (!entry.isDirectory) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .clickable { networkViewModel.downloadRemoteFile(entry) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.CloudDownload, "Download from NAS", tint = accent, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -214,15 +237,42 @@ fun NetworkScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            NamiBrandHeader(
-                title = "Network",
-                subtitle = "SMBv2/v3 LAN • WebDAV • DLNA Smart TV • Wi-Fi Transfer",
-                actions = {
-                    IconButton(onClick = { showAddServerDialog = true }) {
-                        Icon(Icons.Rounded.Add, "Add Server", tint = accent)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = if (onBack != null) 6.dp else 16.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = onBg, modifier = Modifier.size(20.dp))
                     }
                 }
-            )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "Network",
+                        color = onBg,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp
+                    )
+                    Text(
+                        text = "${sources.size}",
+                        color = muted,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+                IconButton(onClick = { showAddServerDialog = true }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Add, "Add Server", tint = accent, modifier = Modifier.size(21.dp))
+                }
+            }
         }
 
         item {
@@ -478,32 +528,56 @@ fun NetworkScreen(
         if (filteredSources.isNotEmpty()) {
             items(filteredSources, key = { it.id }) { source ->
                 val proto = runCatching { NetworkProtocol.valueOf(source.protocol) }.getOrDefault(NetworkProtocol.HTTP_STREAM)
-                Surface(
-                    onClick = {
-                        when (proto) {
-                            NetworkProtocol.WEBDAV, NetworkProtocol.SMB_SHARE -> networkViewModel.openRemoteSource(source)
-                            else -> onPlayStream(Uri.parse(source.url), source.name, source.username, source.password, source.customHeaders)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                        .drawBehind {
+                            drawLine(
+                                color = hairline,
+                                start = Offset(70.dp.toPx(), size.height - 0.5f),
+                                end = Offset(size.width - 16.dp.toPx(), size.height - 0.5f),
+                                strokeWidth = 0.8f
+                            )
                         }
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    color = OledCard,
-                    border = BorderStroke(0.8.dp, OledBorder),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .clickable {
+                            when (proto) {
+                                NetworkProtocol.WEBDAV, NetworkProtocol.SMB_SHARE -> networkViewModel.openRemoteSource(source)
+                                else -> onPlayStream(Uri.parse(source.url), source.name, source.username, source.password, source.customHeaders)
+                            }
+                        }
+                        .padding(start = 16.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(accent.copy(alpha = 0.14f))
+                            .border(0.6.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = if (proto == NetworkProtocol.HTTP_STREAM) Icons.Rounded.Link else Icons.Rounded.Dns,
                             contentDescription = null,
-                            tint = accent
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(source.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${proto.label} • ${source.url}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = { networkViewModel.deleteSource(source) }) {
-                            Icon(Icons.Rounded.DeleteOutline, "Delete", tint = TextSecondary)
-                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(source.name, color = onBg, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(1.dp))
+                        Text("${proto.label} · ${source.url}", fontSize = 11.5.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable { networkViewModel.deleteSource(source) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, "Delete", tint = muted, modifier = Modifier.size(17.dp))
                     }
                 }
             }
