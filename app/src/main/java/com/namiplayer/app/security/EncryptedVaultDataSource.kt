@@ -45,44 +45,49 @@ class EncryptedVaultDataSource(private val context: Context) : BaseDataSource(/*
 
         val fileHandle = RandomAccessFile(vaultFile, "r")
         raf = fileHandle
+        try {
+            val magic = ByteArray(VaultCrypto.HEADER_MAGIC.size)
+            val hasHeader = fileHandle.length() >= VaultCrypto.HEADER_SIZE &&
+                fileHandle.read(magic) == magic.size &&
+                magic.contentEquals(VaultCrypto.HEADER_MAGIC)
 
-        val magic = ByteArray(VaultCrypto.HEADER_MAGIC.size)
-        val hasHeader = fileHandle.length() >= VaultCrypto.HEADER_SIZE &&
-            fileHandle.read(magic) == magic.size &&
-            magic.contentEquals(VaultCrypto.HEADER_MAGIC)
+            isEncrypted = hasHeader
+            val totalPlainLength: Long
 
-        isEncrypted = hasHeader
-        val totalPlainLength: Long
-
-        if (hasHeader) {
-            val baseIv = ByteArray(VaultCrypto.IV_SIZE)
-            fileHandle.readFully(baseIv)
-            totalPlainLength = fileHandle.length() - VaultCrypto.HEADER_SIZE
-            val pos = dataSpec.position.coerceAtLeast(0L)
-            if (pos > totalPlainLength) throw IOException("Seek out of bounds")
-            fileHandle.seek(VaultCrypto.HEADER_SIZE + pos)
-            cipher = VaultCrypto.createSeekedDecryptCipher(baseIv, pos)
-            bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                minOf(dataSpec.length, totalPlainLength - pos)
+            if (hasHeader) {
+                val baseIv = ByteArray(VaultCrypto.IV_SIZE)
+                fileHandle.readFully(baseIv)
+                totalPlainLength = fileHandle.length() - VaultCrypto.HEADER_SIZE
+                val pos = dataSpec.position.coerceAtLeast(0L)
+                if (pos > totalPlainLength) throw IOException("Seek out of bounds")
+                fileHandle.seek(VaultCrypto.HEADER_SIZE + pos)
+                cipher = VaultCrypto.createSeekedDecryptCipher(baseIv, pos)
+                bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    minOf(dataSpec.length, totalPlainLength - pos)
+                } else {
+                    totalPlainLength - pos
+                }
             } else {
-                totalPlainLength - pos
+                // Backward compatibility with legacy v3 unencrypted vault files
+                totalPlainLength = fileHandle.length()
+                val pos = dataSpec.position.coerceAtLeast(0L)
+                if (pos > totalPlainLength) throw IOException("Seek out of bounds")
+                fileHandle.seek(pos)
+                cipher = null
+                bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
+                    minOf(dataSpec.length, totalPlainLength - pos)
+                } else {
+                    totalPlainLength - pos
+                }
             }
-        } else {
-            // Backward compatibility with legacy v3 unencrypted vault files
-            totalPlainLength = fileHandle.length()
-            val pos = dataSpec.position.coerceAtLeast(0L)
-            fileHandle.seek(pos)
-            cipher = null
-            bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                minOf(dataSpec.length, totalPlainLength - pos)
-            } else {
-                totalPlainLength - pos
-            }
+
+            opened = true
+            transferStarted(dataSpec)
+            return bytesRemaining
+        } catch (e: Exception) {
+            close()
+            throw if (e is IOException) e else IOException("Vault stream error: ${e.message}", e)
         }
-
-        opened = true
-        transferStarted(dataSpec)
-        return bytesRemaining
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -97,9 +102,9 @@ class EncryptedVaultDataSource(private val context: Context) : BaseDataSource(/*
             if (readCount <= 0) return C.RESULT_END_OF_INPUT
             val c = cipher
             if (c != null) {
-                runCatching {
+                if (offset >= 0 && buffer.size - offset >= readCount) {
                     c.update(readScratch, 0, readCount, buffer, offset)
-                }.getOrElse {
+                } else {
                     val dec = c.update(readScratch, 0, readCount) ?: readScratch
                     System.arraycopy(dec, 0, buffer, offset, minOf(dec.size, readCount))
                 }

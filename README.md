@@ -1,10 +1,23 @@
-# NamiPlayer v5.4.0
+# NamiPlayer v5.5.0
 
 <p align="center">
   <strong>Flagship 120Hz Native Android Video, Audiophile Music, SMB/DLNA & TV/Auto Media Player</strong><br/>
   Pure Neutral Obsidian & Pure Black OLED Identity — built natively with Kotlin, Jetpack Compose & Pure Apache-2.0 AndroidX Media3 (ExoPlayer).<br/>
   100% Free • Zero Ads • Zero Tracking • Google Play Store Compliant
 </p>
+
+---
+
+## What's New in v5.5.0 (Long-Playback 30+ Min Stability Fix, Auto-Recovery & Ergonomic Bottom Fullscreen HUD)
+
+### Long-Playback (~30+ Min) Stability & Automatic Error Recovery
+- **Eliminated 30-Minute Playback Stalls & Memory Pressure**: Added `C.WAKE_MODE_NETWORK` to `ExoPlayer`, capped `DefaultLoadControl` to a bounded 64 MB buffer with 10s back-buffer (`setPrioritizeTimeOverSizeThresholds(false)`), upgraded OkHttp timeouts/keep-alive pings (`20s/30s` + `retryOnConnectionFailure`), and configured 5-retry `DefaultLoadErrorHandlingPolicy`.
+- **Smart Mid-Video Auto-Recovery (`PlaybackRecoveryPolicy`)**: Transient IO, timeout, or `AudioTrack` glitches now recover automatically at the exact playback timestamp (in-place re-prepare → clean player rebuild) instead of flashing a red Playback Error screen; decoder fallback to SW applies only to the current video without permanently overwriting the user's Hardware decoder setting.
+- **SMB / DSP / AudioFX / Lifecycle Hardening**: Protected active `SmbConnectionPool` shares from 45s idle eviction and added transparent mid-stream SMB reconnect; fixed `NamiDspAudioProcessor` cross-thread delay buffer race and added NaN/denormal filter guards; made `AudioEffectsManager` attach `BassBoost`/`Virtualizer` lazily only when enabled; fixed `RefreshRateMatcher` `TextureView` `Surface` leak, `PlayerView` `onRelease` detachment, `NamiPlayerController.release()` final progress persistence, and volume-swipe auto-unmute.
+
+### Redesigned Ergonomic Fullscreen View Mode
+- **Close-Together Bottom Transport Capsule**: Centered all primary controls (`Lock`, `Prev`, `-10s`, `Play/Pause`, `+10s`, `Next`, `Aspect`, `Rotate`, `PiP`) tightly together inside a sleek bottom obsidian glass dock within effortless thumb reach.
+- **Compact Bottom Quick-Toggles Strip**: Moved quick controls from the top bar into a tightly spaced bottom toggle bar (`Mute`, `CC` instant toggle, `Subs`, `Audio`, `Speed`, `Night`, `Loop`, `AutoSkip`, `Episodes`, `HW/SW`, `EQ`, `Shuffle`, `Shot`, `BG`, `A–B`, `Sleep`, `Chapters`, `Scenes`, `Tools`) with crisp illuminated ON/OFF indicators.
 
 ---
 

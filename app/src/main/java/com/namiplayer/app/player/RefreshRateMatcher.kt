@@ -75,51 +75,59 @@ object RefreshRateMatcher {
         displayMaxHz: Float = 120f
     ): Float {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return 0f
-        val surface = extractSurface(videoView) ?: return 0f
-        if (!surface.isValid) return 0f
+        val (surface, ownsSurface) = extractSurface(videoView) ?: return 0f
+        try {
+            if (!surface.isValid) return 0f
 
-        // On 120Hz+ panels, 23.976/24/30/60fps are exact integer divisors of 120Hz (5x, 4x, 2x).
-        // Keeping the panel at 120Hz gives zero 3:2 pulldown judder WITHOUT dropping the player UI to 60Hz/24Hz!
-        val isCleanMultipleOfMax = preferHighUiRefresh &&
-            displayMaxHz >= 118f &&
-            frameRate in 23f..61f &&
-            run {
-                val ratio = displayMaxHz / frameRate
-                abs(ratio - ratio.roundToInt()) < 0.04f
+            // On 120Hz+ panels, 23.976/24/30/60fps are exact integer divisors of 120Hz (5x, 4x, 2x).
+            // Keeping the panel at 120Hz gives zero 3:2 pulldown judder WITHOUT dropping the player UI to 60Hz/24Hz!
+            val isCleanMultipleOfMax = preferHighUiRefresh &&
+                displayMaxHz >= 118f &&
+                frameRate in 23f..61f &&
+                run {
+                    val ratio = displayMaxHz / frameRate
+                    abs(ratio - ratio.roundToInt()) < 0.04f
+                }
+
+            val targetFps = when {
+                !enabled || frameRate !in 15f..120f -> if (preferHighUiRefresh && displayMaxHz >= 88f) displayMaxHz else 0f
+                isCleanMultipleOfMax -> displayMaxHz
+                else -> frameRate
             }
 
-        val targetFps = when {
-            !enabled || frameRate !in 15f..120f -> if (preferHighUiRefresh && displayMaxHz >= 88f) displayMaxHz else 0f
-            isCleanMultipleOfMax -> displayMaxHz
-            else -> frameRate
-        }
-
-        val compat = if (enabled && !isCleanMultipleOfMax && frameRate in 15f..120f) {
-            Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
-        } else {
-            Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
-        }
-
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                surface.setFrameRate(targetFps, compat, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+            val compat = if (enabled && !isCleanMultipleOfMax && frameRate in 15f..120f) {
+                Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
             } else {
-                surface.setFrameRate(targetFps, compat)
+                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
             }
+
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    surface.setFrameRate(targetFps, compat, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+                } else {
+                    surface.setFrameRate(targetFps, compat)
+                }
+            }
+            return if (enabled && frameRate in 15f..120f) targetFps else 0f
+        } finally {
+            if (ownsSurface) runCatching { surface.release() }
         }
-        return if (enabled && frameRate in 15f..120f) targetFps else 0f
     }
 
     fun resetFrameRate(videoView: View?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        val surface = extractSurface(videoView) ?: return
-        if (!surface.isValid) return
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
-            } else {
-                surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        val (surface, ownsSurface) = extractSurface(videoView) ?: return
+        try {
+            if (!surface.isValid) return
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
+                } else {
+                    surface.setFrameRate(0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                }
             }
+        } finally {
+            if (ownsSurface) runCatching { surface.release() }
         }
     }
 
@@ -132,9 +140,9 @@ object RefreshRateMatcher {
         }
     }
 
-    private fun extractSurface(view: View?): Surface? = when (view) {
-        is SurfaceView -> view.holder?.surface
-        is TextureView -> view.surfaceTexture?.let { Surface(it) }
+    private fun extractSurface(view: View?): Pair<Surface, Boolean>? = when (view) {
+        is SurfaceView -> view.holder?.surface?.let { it to false }
+        is TextureView -> view.surfaceTexture?.let { Surface(it) to true }
         else -> null
     }
 }

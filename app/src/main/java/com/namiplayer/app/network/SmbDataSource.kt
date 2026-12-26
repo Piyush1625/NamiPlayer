@@ -33,6 +33,7 @@ class SmbDataSource(
 
     private var uri: Uri? = null
     private var smbFile: SmbFile? = null
+    private var activePooledShare: SmbConnectionPool.PooledShare? = null
     private var activeTarget: SmbTarget? = null
     private var currentOffset: Long = 0L
     private var bytesRemaining: Long = 0L
@@ -47,7 +48,9 @@ class SmbDataSource(
         activeTarget = target
 
         try {
-            val file = openRemoteFileWithRetry(target)
+            val (pooled, file) = openRemoteFileWithRetry(target)
+            activePooledShare = pooled
+            pooled.activeReaders.incrementAndGet()
             smbFile = file
 
             val fileSize = file.fileInformation.standardInformation.endOfFile
@@ -69,10 +72,10 @@ class SmbDataSource(
         }
     }
 
-    private fun openRemoteFileWithRetry(target: SmbTarget): SmbFile {
+    private fun openRemoteFileWithRetry(target: SmbTarget): Pair<SmbConnectionPool.PooledShare, SmbFile> {
         return runCatching {
             val pooled = SmbConnectionPool.acquireShare(target, username, password)
-            pooled.diskShare.openFile(
+            val file = pooled.diskShare.openFile(
                 target.path,
                 EnumSet.of(AccessMask.GENERIC_READ),
                 null,
@@ -80,10 +83,11 @@ class SmbDataSource(
                 SMB2CreateDisposition.FILE_OPEN,
                 null
             )
+            pooled to file
         }.getOrElse {
             SmbConnectionPool.invalidate(target, username)
             val fresh = SmbConnectionPool.acquireShare(target, username, password)
-            fresh.diskShare.openFile(
+            val file = fresh.diskShare.openFile(
                 target.path,
                 EnumSet.of(AccessMask.GENERIC_READ),
                 null,
@@ -91,6 +95,7 @@ class SmbDataSource(
                 SMB2CreateDisposition.FILE_OPEN,
                 null
             )
+            fresh to file
         }
     }
 
@@ -100,7 +105,29 @@ class SmbDataSource(
 
         val file = smbFile ?: return C.RESULT_END_OF_INPUT
         val toRead = minOf(length.toLong(), bytesRemaining, 256L * 1024L).toInt()
-        val readCount = file.read(buffer, currentOffset, offset, toRead)
+        activePooledShare?.touch()
+
+        val readCount = try {
+            file.read(buffer, currentOffset, offset, toRead)
+        } catch (firstErr: Exception) {
+            // Transparent SMBv2/v3 mid-stream reconnect if NAS/router dropped an idle TCP session
+            val target = activeTarget ?: throw IOException("SMB read error: ${firstErr.message}", firstErr)
+            runCatching { smbFile?.close() }
+            smbFile = null
+            activePooledShare?.activeReaders?.decrementAndGet()
+            activePooledShare = null
+            SmbConnectionPool.invalidate(target, username)
+            try {
+                val (freshPool, freshFile) = openRemoteFileWithRetry(target)
+                activePooledShare = freshPool
+                freshPool.activeReaders.incrementAndGet()
+                smbFile = freshFile
+                freshPool.touch()
+                freshFile.read(buffer, currentOffset, offset, toRead)
+            } catch (retryErr: Exception) {
+                throw IOException("SMB stream interrupted: ${retryErr.message}", retryErr)
+            }
+        }
         if (readCount <= 0) return C.RESULT_END_OF_INPUT
 
         currentOffset += readCount
@@ -117,6 +144,11 @@ class SmbDataSource(
         // Only close the lightweight SMB2 File handle; keep the underlying TCP/Session warm in SmbConnectionPool!
         runCatching { smbFile?.close() }
         smbFile = null
+        activePooledShare?.let { pooled ->
+            pooled.touch()
+            pooled.activeReaders.decrementAndGet()
+        }
+        activePooledShare = null
         if (opened) {
             opened = false
             transferEnded()

@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 import java.util.EnumSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SmbTarget(
     val host: String,
@@ -68,7 +69,7 @@ object SmbUrlParser {
  * so scrubbing 4K NAS MKVs feels instant, with automatic stale-handle eviction (45s TTL).
  */
 object SmbConnectionPool {
-    private const val IDLE_TTL_MS = 45_000L
+    private const val IDLE_TTL_MS = 180_000L
 
     data class PoolKey(
         val host: String,
@@ -83,8 +84,13 @@ object SmbConnectionPool {
         val connection: Connection,
         val session: Session,
         val diskShare: DiskShare,
-        @Volatile var lastUsedMs: Long = System.currentTimeMillis()
+        @Volatile var lastUsedMs: Long = System.currentTimeMillis(),
+        val activeReaders: AtomicInteger = AtomicInteger(0)
     ) {
+        fun touch() {
+            lastUsedMs = System.currentTimeMillis()
+        }
+
         fun isAlive(): Boolean = runCatching {
             connection.isConnected && diskShare.isConnected
         }.getOrDefault(false)
@@ -143,11 +149,13 @@ object SmbConnectionPool {
     }
 
     private fun evictExpired(nowMs: Long) {
-        val expired = pool.values.filter { nowMs - it.lastUsedMs > IDLE_TTL_MS || !it.isAlive() }
+        val expired = pool.values.filter {
+            it.activeReaders.get() <= 0 && (nowMs - it.lastUsedMs > IDLE_TTL_MS || !it.isAlive())
+        }
         if (expired.isEmpty()) return
         synchronized(poolLock) {
             expired.forEach { entry ->
-                if (pool.remove(entry.key, entry)) {
+                if (entry.activeReaders.get() <= 0 && pool.remove(entry.key, entry)) {
                     entry.closeQuietly()
                 }
             }

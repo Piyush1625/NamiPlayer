@@ -75,9 +75,18 @@ class NamiDspAudioProcessor : BaseAudioProcessor() {
         }
 
         fun process(x: Double, c: BiquadCoeffs): Double {
-            val y = c.b0 * x + z1
-            z1 = c.b1 * x - c.a1 * y + z2
-            z2 = c.b2 * x - c.a2 * y
+            val safeX = if (x.isFinite()) x else 0.0
+            val y = c.b0 * safeX + z1
+            var nz1 = c.b1 * safeX - c.a1 * y + z2
+            var nz2 = c.b2 * safeX - c.a2 * y
+            if (!y.isFinite() || !nz1.isFinite() || !nz2.isFinite()) {
+                reset()
+                return 0.0
+            }
+            if (abs(nz1) < 1e-18) nz1 = 0.0
+            if (abs(nz2) < 1e-18) nz2 = 0.0
+            z1 = nz1
+            z2 = nz2
             return y
         }
     }
@@ -87,6 +96,9 @@ class NamiDspAudioProcessor : BaseAudioProcessor() {
 
     @Volatile
     private var audioDelayMs: Long = 0L
+
+    @Volatile
+    private var delayConfigDirty: Boolean = false
 
     @Volatile
     private var replayGainDb: Float = 0f
@@ -148,8 +160,14 @@ class NamiDspAudioProcessor : BaseAudioProcessor() {
         val clamped = delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS)
         if (audioDelayMs != clamped) {
             audioDelayMs = clamped
-            reconfigureDelayLine()
+            // Reallocate safely on ExoPlayer's audio thread inside queueInput/onConfigure
+            delayConfigDirty = true
         }
+    }
+
+    fun resetSessionState() {
+        delayConfigDirty = true
+        recomputeCoefficients()
     }
 
     fun getAudioDelayMs(): Long = audioDelayMs
@@ -191,6 +209,7 @@ class NamiDspAudioProcessor : BaseAudioProcessor() {
     }
 
     private fun reconfigureDelayLine() {
+        delayConfigDirty = false
         val positiveMs = audioDelayMs.coerceAtLeast(0L)
         if (positiveMs == 0L || sampleRateHz <= 0 || channelCount <= 0) {
             currentDelaySamples = 0
@@ -199,7 +218,8 @@ class NamiDspAudioProcessor : BaseAudioProcessor() {
             return
         }
         val frames = ((sampleRateHz.toLong() * positiveMs) / 1000L).toInt().coerceAtLeast(1)
-        val totalSamples = (frames * channelCount).coerceAtMost(sampleRateHz * channelCount * 5)
+        val maxSamples = (sampleRateHz.toLong() * channelCount.toLong() * 5L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val totalSamples = (frames.toLong() * channelCount.toLong()).coerceIn(1L, maxSamples.toLong()).toInt()
         if (delayBuffer.size != totalSamples) {
             delayBuffer = FloatArray(totalSamples)
             delayWritePos = 0
@@ -283,6 +303,10 @@ class NamiDspAudioProcessor : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
+
+        if (delayConfigDirty) {
+            reconfigureDelayLine()
+        }
 
         val cfg = config
         val hasEq = cfg.enabled || cfg.nightAudioMode

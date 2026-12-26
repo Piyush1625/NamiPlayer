@@ -31,6 +31,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import com.namiplayer.app.data.local.BookmarkDao
 import com.namiplayer.app.data.local.VideoBookmarkEntity
 import com.namiplayer.app.data.local.VideoPlaybackPrefsDao
@@ -76,8 +77,63 @@ import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.roundToLong
+
+enum class RecoveryAction {
+    COMPLETE_NEAR_EOF,
+    RETRY_IN_PLACE,
+    REBUILD_AT_POSITION,
+    FALLBACK_SOFTWARE_SESSION,
+    SHOW_ERROR
+}
+
+object PlaybackRecoveryPolicy {
+    const val MAX_AUTO_RECOVERY_ATTEMPTS = 2
+
+    fun decide(
+        errorCode: Int,
+        positionMs: Long,
+        durationMs: Long,
+        decoderMode: DecoderMode,
+        hasQueue: Boolean,
+        consecutiveAttempts: Int
+    ): RecoveryAction {
+        val isSourceOrContainerError = errorCode in 2000..3999
+        val isDecoderError = errorCode in 4000..4999
+        val isTransientRecoverable = errorCode == PlaybackException.ERROR_CODE_TIMEOUT ||
+            errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED ||
+            errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
+            errorCode in 2000..2999 ||
+            errorCode in 5000..5999
+
+        val nearEndOfEpisode = durationMs > 15_000L &&
+            (positionMs >= durationMs - 25_000L || positionMs.toFloat() / durationMs.toFloat() >= 0.96f)
+
+        if (nearEndOfEpisode && isSourceOrContainerError) {
+            return RecoveryAction.COMPLETE_NEAR_EOF
+        }
+
+        if (isDecoderError && hasQueue) {
+            return when {
+                decoderMode != DecoderMode.SOFTWARE -> RecoveryAction.FALLBACK_SOFTWARE_SESSION
+                consecutiveAttempts < 1 -> RecoveryAction.REBUILD_AT_POSITION
+                else -> RecoveryAction.SHOW_ERROR
+            }
+        }
+
+        if (isTransientRecoverable && hasQueue) {
+            return when {
+                consecutiveAttempts == 0 -> RecoveryAction.RETRY_IN_PLACE
+                consecutiveAttempts < MAX_AUTO_RECOVERY_ATTEMPTS -> RecoveryAction.REBUILD_AT_POSITION
+                else -> RecoveryAction.SHOW_ERROR
+            }
+        }
+
+        return RecoveryAction.SHOW_ERROR
+    }
+}
 
 @androidx.compose.runtime.Immutable
 data class QueueEntry(
@@ -184,7 +240,15 @@ class NamiPlayerController(
 ) {
     companion object {
         private val sharedHttpClient: OkHttpClient by lazy {
-            OkHttpClient.Builder().followRedirects(true).build()
+            OkHttpClient.Builder()
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .retryOnConnectionFailure(true)
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .pingInterval(30, TimeUnit.SECONDS)
+                .build()
         }
     }
 
@@ -208,6 +272,9 @@ class NamiPlayerController(
     private var sleepTimerJob: Job? = null
     private var bookmarkJob: Job? = null
     private var chapterJob: Job? = null
+    private var toastJob: Job? = null
+    private var recoveryResetJob: Job? = null
+    private var consecutiveRecoveryAttempts: Int = 0
     private var savedSpeedBefore2x: Float = 1.0f
     private var autoSkippedIntroForCurrent = false
     private var autoSkippedOutroForCurrent = false
@@ -306,11 +373,16 @@ class NamiPlayerController(
         index: Int,
         decoderMode: DecoderMode,
         respectResumePolicy: Boolean,
-        overrideStartPositionMs: Long? = null
+        overrideStartPositionMs: Long? = null,
+        resetRecoveryCount: Boolean = true
     ) {
         saveProgressSnapshot()
         savePerVideoPrefs()
         releaseExoOnly()
+        if (resetRecoveryCount) {
+            consecutiveRecoveryAttempts = 0
+        }
+        dspProcessor.resetSessionState()
         autoSkippedIntroForCurrent = false
         autoSkippedOutroForCurrent = false
         lastSecondarySubUri = null
@@ -332,6 +404,7 @@ class NamiPlayerController(
             smbPass = entry.authPass
         )
         val mediaSourceFactory = DefaultMediaSourceFactory(compositeFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(5))
 
         // Custom RenderersFactory: Android MediaCodec pipeline + 10-Band NamiDspAudioProcessor
         val renderersFactory = NamiRenderersFactory(
@@ -340,9 +413,12 @@ class NamiPlayerController(
             dspAudioProcessor = dspProcessor
         )
 
+        // Bounded 64 MB buffer + 10s back-buffer prevents heap/GC pressure on 30+ min HD/4K playback
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 1_200, 2_500)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+            .setTargetBufferBytes(64 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(10_000, true)
             .build()
 
         val audioAttrs = AudioAttributes.Builder()
@@ -355,6 +431,7 @@ class NamiPlayerController(
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .setSeekBackIncrementMs(currentSettings.doubleTapSeekSeconds * 1000L)
             .setSeekForwardIncrementMs(currentSettings.doubleTapSeekSeconds * 1000L)
             .build()
@@ -801,6 +878,16 @@ class NamiPlayerController(
                 if (curChapters.isNotEmpty() && dur > 0L) {
                     _uiState.update { it.copy(chapters = ChapterParser.finalizeChapters(curChapters, dur)) }
                 }
+                // Reset recovery retry counter after 15s of continuous healthy playback
+                if (consecutiveRecoveryAttempts > 0) {
+                    recoveryResetJob?.cancel()
+                    recoveryResetJob = scope.launch {
+                        delay(15_000L)
+                        if (_playerFlow.value?.playbackState == Player.STATE_READY) {
+                            consecutiveRecoveryAttempts = 0
+                        }
+                    }
+                }
             } else if (playbackState == Player.STATE_ENDED) {
                 handlePlaybackCompleted()
             }
@@ -868,32 +955,79 @@ class NamiPlayerController(
 
         override fun onPlayerError(error: PlaybackException) {
             val exo = _playerFlow.value
-            val pos = (exo?.currentPosition ?: _progress.value.positionMs).coerceAtLeast(0L)
+            val pos = (exo?.currentPosition?.takeIf { it >= 0L } ?: _progress.value.positionMs).coerceAtLeast(0L)
             val dur = (exo?.duration?.takeIf { it > 0L } ?: _progress.value.durationMs).coerceAtLeast(0L)
-            val isSourceOrContainerError = error.errorCode in 2000..3999
-            val isDecoderError = error.errorCode in 4000..4999
-            val nearEndOfEpisode = dur > 15_000L && (pos >= dur - 25_000L || pos.toFloat() / dur.toFloat() >= 0.96f)
+            val action = PlaybackRecoveryPolicy.decide(
+                errorCode = error.errorCode,
+                positionMs = pos,
+                durationMs = dur,
+                decoderMode = _uiState.value.decoderMode,
+                hasQueue = queue.isNotEmpty(),
+                consecutiveAttempts = consecutiveRecoveryAttempts
+            )
 
-            // Many MKV files have trailing corrupt/truncated bytes right in the closing credits:
-            // treat near-EOF source/parsing errors as clean episode completion instead of showing "Source error"!
-            if (nearEndOfEpisode && isSourceOrContainerError) {
-                _uiState.update { it.copy(errorMessage = null, isBuffering = false) }
-                handlePlaybackCompleted()
-                return
-            }
-
-            val currentMode = _uiState.value.decoderMode
-            if (isDecoderError && currentMode != DecoderMode.SOFTWARE && queue.isNotEmpty()) {
-                showToast("Switching to Software (SW) decoder...")
-                switchDecoderMode(DecoderMode.SOFTWARE)
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isBuffering = false,
-                        errorMessage = error.localizedMessage ?: "Unable to play this video"
-                    )
+            when (action) {
+                RecoveryAction.COMPLETE_NEAR_EOF -> {
+                    _uiState.update { it.copy(errorMessage = null, isBuffering = false) }
+                    handlePlaybackCompleted()
+                }
+                RecoveryAction.RETRY_IN_PLACE -> {
+                    consecutiveRecoveryAttempts++
+                    recoveryResetJob?.cancel()
+                    _uiState.update { it.copy(errorMessage = null, isBuffering = true) }
+                    showToast("Recovering playback...")
+                    scope.launch {
+                        delay(350L)
+                        val activeExo = _playerFlow.value ?: return@launch
+                        runCatching {
+                            activeExo.seekTo(pos)
+                            activeExo.prepare()
+                            activeExo.playWhenReady = true
+                        }.onFailure {
+                            rebuildAfterError(pos)
+                        }
+                    }
+                }
+                RecoveryAction.REBUILD_AT_POSITION -> {
+                    consecutiveRecoveryAttempts++
+                    recoveryResetJob?.cancel()
+                    _uiState.update { it.copy(errorMessage = null, isBuffering = true) }
+                    showToast("Reconnecting player...")
+                    rebuildAfterError(pos)
+                }
+                RecoveryAction.FALLBACK_SOFTWARE_SESSION -> {
+                    consecutiveRecoveryAttempts++
+                    recoveryResetJob?.cancel()
+                    showToast("Switching to Software (SW) decoder for this video...")
+                    switchDecoderMode(DecoderMode.SOFTWARE, persistSetting = false)
+                }
+                RecoveryAction.SHOW_ERROR -> {
+                    val codeLabel = error.errorCodeName.removePrefix("ERROR_CODE_").replace('_', ' ')
+                    val detail = error.localizedMessage?.takeIf { it.isNotBlank() } ?: "Unable to play this video"
+                    _uiState.update {
+                        it.copy(
+                            isBuffering = false,
+                            errorMessage = "$detail ($codeLabel)"
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    private fun rebuildAfterError(resumePositionMs: Long) {
+        val idx = _uiState.value.queueIndex
+        if (idx !in queue.indices) return
+        scope.launch {
+            delay(400L)
+            buildAndLoadPlayer(
+                entry = queue[idx],
+                index = idx,
+                decoderMode = _uiState.value.decoderMode,
+                respectResumePolicy = false,
+                overrideStartPositionMs = resumePositionMs,
+                resetRecoveryCount = false
+            )
         }
     }
 
@@ -993,7 +1127,7 @@ class NamiPlayerController(
                     )
 
                     tickCount++
-                    if (tickCount % 20 == 0) saveProgressSnapshot()
+                    if (tickCount % 20 == 0) scope.launch { saveProgressSnapshot() }
                 }
                 delay(200L)
             }
@@ -1018,6 +1152,12 @@ class NamiPlayerController(
         exo.volume = if (nextMute) 0f else 1f
         _uiState.update { it.copy(isMuted = nextMute) }
         showToast(if (nextMute) "Muted" else "Unmuted")
+    }
+
+    fun unmuteIfMuted() {
+        if (!_uiState.value.isMuted) return
+        _playerFlow.value?.volume = 1f
+        _uiState.update { it.copy(isMuted = false) }
     }
 
     fun pause() { _playerFlow.value?.pause() }
@@ -1106,14 +1246,25 @@ class NamiPlayerController(
         _uiState.update { it.copy(isLongPress2xActive = false, playbackSpeed = savedSpeedBefore2x) }
     }
 
-    fun switchDecoderMode(mode: DecoderMode) {
+    fun switchDecoderMode(mode: DecoderMode, persistSetting: Boolean = true) {
         val idx = _uiState.value.queueIndex
         if (idx !in queue.indices) return
-        val currentPos = _playerFlow.value?.currentPosition ?: 0L
+        val currentPos = (_playerFlow.value?.currentPosition?.takeIf { it >= 0L } ?: _progress.value.positionMs).coerceAtLeast(0L)
         scope.launch {
-            settingsRepository.setDecoderMode(mode)
-            buildAndLoadPlayer(queue[idx], idx, mode, respectResumePolicy = false, overrideStartPositionMs = currentPos)
-            showToast("Decoder: ${mode.label}")
+            if (persistSetting) {
+                settingsRepository.setDecoderMode(mode)
+            }
+            buildAndLoadPlayer(
+                entry = queue[idx],
+                index = idx,
+                decoderMode = mode,
+                respectResumePolicy = false,
+                overrideStartPositionMs = currentPos,
+                resetRecoveryCount = persistSetting
+            )
+            if (persistSetting) {
+                showToast("Decoder: ${mode.label}")
+            }
         }
     }
 
@@ -1406,7 +1557,8 @@ class NamiPlayerController(
 
     fun showToast(message: String) {
         _uiState.update { it.copy(statusToast = message) }
-        scope.launch {
+        toastJob?.cancel()
+        toastJob = scope.launch {
             delay(2000L)
             if (_uiState.value.statusToast == message) _uiState.update { it.copy(statusToast = null) }
         }
@@ -1481,19 +1633,64 @@ class NamiPlayerController(
         tickerJob?.cancel()
         bookmarkJob?.cancel()
         chapterJob?.cancel()
+        recoveryResetJob?.cancel()
         audioEffects.release()
         _playerFlow.value?.let { exo -> exo.removeListener(playerListener); exo.release() }
         _playerFlow.value = null
     }
 
     fun release() {
-        scope.launch {
-            saveProgressSnapshot()
-            savePerVideoPrefs()
-        }
+        // Snapshot playback position & per-video prefs synchronously BEFORE releasing ExoPlayer / cancelling scope
+        val state = _uiState.value
+        val uriStr = state.currentUri?.toString()
+        val pos = _playerFlow.value?.currentPosition?.takeIf { it >= 0L } ?: _progress.value.positionMs
+        val dur = _playerFlow.value?.duration?.coerceAtLeast(0L) ?: _progress.value.durationMs
+        val savePrefs = currentSettings.rememberPerVideoSettings
+        val secondarySub = lastSecondarySubUri
+
         sleepTimerJob?.cancel()
+        toastJob?.cancel()
         releaseExoOnly()
         thumbnailExtractor.release()
         scope.cancel()
+
+        if (!uriStr.isNullOrBlank()) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                runCatching {
+                    if (pos > 0L || dur > 0L) {
+                        val existing = watchHistoryDao.getByUri(uriStr)
+                        watchHistoryDao.upsert(
+                            WatchHistoryEntity(
+                                mediaUri = uriStr,
+                                title = state.title,
+                                positionMs = pos,
+                                durationMs = dur,
+                                lastPlayedAt = System.currentTimeMillis(),
+                                isFavorite = existing?.isFavorite ?: false,
+                                subtitleUri = existing?.subtitleUri,
+                                subtitleDelayMs = state.subtitleDelayMs,
+                                playbackSpeed = state.playbackSpeed
+                            )
+                        )
+                    }
+                    if (savePrefs) {
+                        videoPlaybackPrefsDao.upsert(
+                            VideoPlaybackPrefsEntity(
+                                mediaUri = uriStr,
+                                audioTrackId = state.audioTracks.firstOrNull { it.isSelected }?.id,
+                                subtitleTrackId = state.embeddedSubtitleTracks.firstOrNull { it.isSelected }?.id,
+                                secondarySubtitleUri = secondarySub,
+                                subtitleDelayMs = state.subtitleDelayMs,
+                                audioDelayMs = state.audioDelayMs,
+                                aspectRatioName = state.aspectRatioMode.name,
+                                playbackSpeed = state.playbackSpeed,
+                                zoomScale = state.zoomScale,
+                                updatedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 }

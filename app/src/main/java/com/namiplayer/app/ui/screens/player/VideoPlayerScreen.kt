@@ -82,6 +82,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Pause
@@ -190,6 +191,7 @@ import com.namiplayer.app.ui.theme.OledCard
 import com.namiplayer.app.ui.theme.PureBlack
 import com.namiplayer.app.ui.theme.TextPrimary
 import com.namiplayer.app.ui.theme.TextSecondary
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -253,7 +255,6 @@ fun VideoPlayerScreen(
 
     var showHud by remember { mutableStateOf(true) }
     var hudInteractionTick by remember { mutableLongStateOf(0L) }
-    var shortcutsExpanded by remember { mutableStateOf(false) }
     var showSideDrawer by remember { mutableStateOf(false) }
     var activeSheet by remember { mutableStateOf(ActivePlayerSheet.NONE) }
     var viewportSize by remember { mutableStateOf(IntSize(1080, 1920)) }
@@ -284,15 +285,7 @@ fun VideoPlayerScreen(
     }
 
     val latestShowSideDrawer by rememberUpdatedState(showSideDrawer)
-    var clockText by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
-    var batteryPct by remember { mutableIntStateOf(getBatteryPercent()) }
-    LaunchedEffect(settings.showPlaybackClock, settings.showPlaybackBattery) {
-        while (true) {
-            clockText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            batteryPct = getBatteryPercent()
-            delay(30_000L)
-        }
-    }
+    var thumbSeekJob by remember { mutableStateOf<Job?>(null) }
 
     var gestureHudKind by remember { mutableStateOf(GestureHudKind.NONE) }
     var gestureBrightness by remember { mutableFloatStateOf(0.5f) }
@@ -319,7 +312,6 @@ fun VideoPlayerScreen(
         if (showHud && uiState.isPlaying && activeSheet == ActivePlayerSheet.NONE && !showSideDrawer && !settings.keepControlsVisible && !isScrubbingBar) {
             delay(settings.controlsTimeoutSeconds * 1000L)
             showHud = false
-            shortcutsExpanded = false
         }
     }
 
@@ -401,6 +393,9 @@ fun VideoPlayerScreen(
                             lastAppliedColorConfig = uiState.colorConfig
                             applyColorGradingEffect(surf, uiState.colorConfig)
                         }
+                    },
+                    onRelease = { view ->
+                        view.player = null
                     }
                 )
             }
@@ -455,8 +450,7 @@ fun VideoPlayerScreen(
                                     showUnlockButton = !showUnlockButton
                                 } else {
                                     showHud = !showHud
-                                    if (!showHud) shortcutsExpanded = false
-                                    else hudInteractionTick++
+                                    if (showHud) hudInteractionTick++
                                 }
                             },
                             onDoubleTap = { offset ->
@@ -619,7 +613,10 @@ fun VideoPlayerScreen(
                                         fineScrubLabel = label
                                         gestureHudKind = GestureHudKind.SEEK
                                         if (settings.thumbnailSeekPreview) {
-                                            scope.launch { seekThumbBitmap = controller.thumbnailExtractor.getFrameAt(target) }
+                                            thumbSeekJob?.cancel()
+                                            thumbSeekJob = scope.launch {
+                                                seekThumbBitmap = controller.thumbnailExtractor.getFrameAt(target)
+                                            }
                                         }
                                         change.consume()
                                     }
@@ -631,6 +628,8 @@ fun VideoPlayerScreen(
                                 controller.setFastSeekMode(false)
                                 controller.seekTo(seekPreviewPosMs)
                             }
+                            thumbSeekJob?.cancel()
+                            thumbSeekJob = null
                             gestureHudKind = GestureHudKind.NONE
                             fineScrubLabel = null
                             seekThumbBitmap = null
@@ -821,7 +820,8 @@ fun VideoPlayerScreen(
             }
         }
 
-        // 13. Unified Cinema Player HUD
+        // 13. Redesigned Ergonomic Fullscreen Cinema HUD
+        // Slim minimal top bar + unified bottom control dock with tightly grouped buttons & quick toggles
         AnimatedVisibility(
             visible = showHud && !uiState.isLocked && !showSideDrawer && !isInPipMode,
             enter = fadeIn(),
@@ -829,140 +829,95 @@ fun VideoPlayerScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                Column(
+                // MINIMAL TOP HEADER (uncluttered viewing area; everyday controls live in bottom dock)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.82f), Color.Transparent)))
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)))
                         .statusBarsPadding()
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
-                        }
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = uiState.title.ifBlank { "NamiPlayer" },
-                                color = Color.White,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (!parsedEpisodeTag.isNullOrBlank()) {
-                                    Text(parsedEpisodeTag, color = NamiAmber, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-                                }
-                                uiState.hdrFormatLabel?.let { hdrLabel ->
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = NamiAmber.copy(alpha = 0.18f),
-                                        border = BorderStroke(0.6.dp, NamiAmber.copy(alpha = 0.65f))
-                                    ) {
-                                        Text(
-                                            text = hdrLabel,
-                                            color = NamiAmber,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                }
-                                if (uiState.matchedRefreshRate > 0f) {
-                                    Text(String.format("%.0fHz", uiState.matchedRefreshRate), color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                                if (settings.showPlaybackClock) {
-                                    Text(clockText, color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
-                                }
-                                if (settings.showPlaybackBattery) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Rounded.BatteryStd, null, tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(13.dp))
-                                        Text("$batteryPct%", color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp)
-                                    }
-                                }
-                                uiState.sleepTimerRemainingSec?.let { rem ->
-                                    Text("Sleep ${MediaFormatters.formatDuration(rem * 1000L)}", color = NamiAmber, fontSize = 11.sp)
+                    IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(21.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                        Text(
+                            text = uiState.title.ifBlank { "NamiPlayer" },
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!parsedEpisodeTag.isNullOrBlank()) {
+                                Text(parsedEpisodeTag, color = NamiAmber, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            }
+                            uiState.hdrFormatLabel?.let { hdrLabel ->
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = NamiAmber.copy(alpha = 0.18f),
+                                    border = BorderStroke(0.6.dp, NamiAmber.copy(alpha = 0.65f))
+                                ) {
+                                    Text(
+                                        text = hdrLabel,
+                                        color = NamiAmber,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
                                 }
                             }
+                            if (uiState.matchedRefreshRate > 0f) {
+                                Text(String.format("%.0fHz", uiState.matchedRefreshRate), color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (settings.showPlaybackClock || settings.showPlaybackBattery) {
+                                TopStatusClockBattery(
+                                    showClock = settings.showPlaybackClock,
+                                    showBattery = settings.showPlaybackBattery,
+                                    getBatteryPercent = getBatteryPercent
+                                )
+                            }
+                            uiState.sleepTimerRemainingSec?.let { rem ->
+                                Text("Sleep ${MediaFormatters.formatDuration(rem * 1000L)}", color = NamiAmber, fontSize = 10.5.sp)
+                            }
                         }
+                    }
 
-                        // Top-Right Actions: Cast TV, Audio (♪), Subtitles (CC), Decoder, ⋮ Drawer
-                        IconButton(onClick = { pokeHud(); activeSheet = ActivePlayerSheet.DLNA_CAST }) {
+                    // Compact right cluster: Cast & Drawer Menu
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { pokeHud(); activeSheet = ActivePlayerSheet.DLNA_CAST }, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 Icons.Rounded.Cast,
                                 "Cast TV",
                                 tint = if (uiState.activeDlnaDevice != null) accent else Color.White,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
-                        IconButton(onClick = { pokeHud(); activeSheet = ActivePlayerSheet.AUDIO_DECODER }) {
-                            Icon(Icons.Rounded.Audiotrack, "Audio", tint = Color.White, modifier = Modifier.size(22.dp))
+                        IconButton(onClick = { pokeHud(); showSideDrawer = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Rounded.MoreVert, "Player Menu", tint = Color.White, modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = { pokeHud(); activeSheet = ActivePlayerSheet.SUBTITLES }) {
-                            Icon(
-                                Icons.Rounded.ClosedCaption,
-                                "Subtitles",
-                                tint = if (uiState.subtitlesEnabled && (uiState.externalSubtitleCues.isNotEmpty() || uiState.secondarySubtitleCues.isNotEmpty() || uiState.embeddedSubtitleTracks.any { it.isSelected })) accent else Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        TextButton(
-                            onClick = { pokeHud(); activeSheet = ActivePlayerSheet.AUDIO_DECODER },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(uiState.decoderMode.shortLabel, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        IconButton(onClick = { pokeHud(); showSideDrawer = true }) {
-                            Icon(Icons.Rounded.MoreVert, "Player Menu", tint = Color.White)
-                        }
-                    }
-
-                    if (settings.showPlayerShortcuts) {
-                        ExpandableShortcutBar(
-                            uiState = uiState,
-                            enabledShortcuts = settings.enabledShortcuts,
-                            expanded = shortcutsExpanded,
-                            accent = accent,
-                            onToggleExpand = { pokeHud(); shortcutsExpanded = !shortcutsExpanded },
-                            onCustomise = { pokeHud(); showSideDrawer = true },
-                            onTrigger = { item ->
-                                pokeHud()
-                                when (item) {
-                                    PlayerShortcutItem.EQUALIZER -> activeSheet = ActivePlayerSheet.EQUALIZER
-                                    PlayerShortcutItem.SPEED -> activeSheet = ActivePlayerSheet.SPEED
-                                    PlayerShortcutItem.SCREENSHOT -> controller.captureScreenshot(activeSurfaceView)
-                                    PlayerShortcutItem.BACKGROUND -> onStartBackgroundPlay()
-                                    PlayerShortcutItem.ROTATION -> onToggleOrientation()
-                                    PlayerShortcutItem.CHAPTERS -> activeSheet = ActivePlayerSheet.CHAPTERS
-                                    PlayerShortcutItem.SCENES -> activeSheet = ActivePlayerSheet.SCENES
-                                    PlayerShortcutItem.AB_REPEAT -> activeSheet = ActivePlayerSheet.AB_REPEAT
-                                    PlayerShortcutItem.SLEEP_TIMER -> activeSheet = ActivePlayerSheet.SLEEP_TIMER
-                                    PlayerShortcutItem.MUTE -> controller.toggleMute()
-                                    PlayerShortcutItem.LOOP -> controller.cycleRepeatMode()
-                                    PlayerShortcutItem.SHUFFLE -> controller.toggleShuffle()
-                                    PlayerShortcutItem.NIGHT_MODE -> controller.toggleNightMode()
-                                }
-                            }
-                        )
                     }
                 }
 
-                // BOTTOM AREA
+                // UNIFIED ERGONOMIC BOTTOM CONTROL DOCK (all primary controls & toggles clustered tightly together)
                 var scrubOriginPosMs by remember { mutableLongStateOf(0L) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.90f))))
                         .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (isScrubbingBar) {
                         SeekPreviewBubble(
@@ -970,22 +925,18 @@ fun VideoPlayerScreen(
                             deltaMs = seekDeltaMs,
                             thumbnail = seekThumbBitmap,
                             fineScrubBadge = fineScrubLabel ?: if (fineScrubLocked) "Fine Scrub Lock • 0.25x" else "Drag up for Fine Scrub",
-                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp)
+                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 6.dp)
                         )
                     }
 
+                    // Contextual Centered Micro-Pills (Skip Intro, Chapter, A-B Loop, Frame Step when paused)
                     EpisodeActionPillRow(
                         controller = controller,
                         uiState = uiState,
-                        screenWidthDp = screenWidthDp,
-                        onPrev = { pokeHud(); controller.playPreviousInQueue() },
-                        onNext = { pokeHud(); controller.playNextInQueue() },
-                        onToggleAutoSkip = { pokeHud(); tickHaptic(); controller.toggleAutoSkip() },
                         onSkipIntro = { pokeHud(); tickHaptic(); controller.skipIntroNow() },
                         onOpenAb = { pokeHud(); activeSheet = ActivePlayerSheet.AB_REPEAT },
                         onOpenChapters = { pokeHud(); activeSheet = ActivePlayerSheet.CHAPTERS },
-                        onOpenQueue = { pokeHud(); activeSheet = ActivePlayerSheet.QUEUE },
-                        onOpenAudio = { pokeHud(); activeSheet = ActivePlayerSheet.AUDIO_DECODER }
+                        onStepFrame = { fwd -> pokeHud(); tickHaptic(); controller.stepFrame(fwd) }
                     )
 
                     IsolatedPlayerSeekBar(
@@ -1011,12 +962,17 @@ fun VideoPlayerScreen(
                             fineScrubLabel = precLabel
                             pokeHud()
                             if (settings.thumbnailSeekPreview) {
-                                scope.launch { seekThumbBitmap = controller.thumbnailExtractor.getFrameAt(newPos) }
+                                thumbSeekJob?.cancel()
+                                thumbSeekJob = scope.launch {
+                                    seekThumbBitmap = controller.thumbnailExtractor.getFrameAt(newPos)
+                                }
                             }
                         },
                         onScrubFinished = {
                             controller.setFastSeekMode(false)
                             controller.seekTo(seekPreviewPosMs)
+                            thumbSeekJob?.cancel()
+                            thumbSeekJob = null
                             isScrubbingBar = false
                             fineScrubLabel = null
                             seekDeltaMs = 0L
@@ -1025,139 +981,153 @@ fun VideoPlayerScreen(
                         onPrecisionShiftHaptic = { tickHaptic(heavy = false) }
                     )
 
-                    val isNarrowPortrait = screenWidthDp < 440
-                    val transportBtnSize = if (isNarrowPortrait) 36.dp else 44.dp
-                    val playBtnSize = if (isNarrowPortrait) 42.dp else 48.dp
-                    val utilityBtnSize = if (isNarrowPortrait) 34.dp else 38.dp
+                    Spacer(Modifier.height(4.dp))
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp)
+                    val isCompactWidth = screenWidthDp < 420
+                    val btnSize = if (isCompactWidth) 34.dp else 38.dp
+                    val playBtnSize = if (isCompactWidth) 42.dp else 46.dp
+                    val iconSize = if (isCompactWidth) 19.dp else 21.dp
+
+                    // ROW 1: Compact Centered Transport Capsule — all core controls close together in thumb reach
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color(0xCC111217),
+                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f))
                     ) {
                         Row(
-                            modifier = Modifier.align(Alignment.CenterStart),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            IconButton(
-                                onClick = { tickHaptic(heavy = true); controller.toggleLock(); showUnlockButton = true },
-                                modifier = Modifier.size(utilityBtnSize)
-                            ) {
-                                Icon(Icons.Rounded.Lock, "Lock", tint = Color.White, modifier = Modifier.size(20.dp))
-                            }
-                            if (!uiState.isPlaying && screenWidthDp >= 560) {
-                                Surface(
-                                    onClick = { pokeHud(); tickHaptic(); controller.stepFrame(false) },
-                                    shape = RoundedCornerShape(7.dp),
-                                    color = Color.White.copy(alpha = 0.08f)
-                                ) {
-                                    Text("-1F", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
-                                }
-                                Surface(
-                                    onClick = { pokeHud(); tickHaptic(); controller.stepFrame(true) },
-                                    shape = RoundedCornerShape(7.dp),
-                                    color = Color.White.copy(alpha = 0.08f)
-                                ) {
-                                    Text("+1F", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.spacedBy(if (isNarrowPortrait) 0.dp else 4.dp),
+                            modifier = Modifier.padding(horizontal = if (isCompactWidth) 4.dp else 8.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 1.dp else 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
+                                onClick = { tickHaptic(heavy = true); controller.toggleLock(); showUnlockButton = true },
+                                modifier = Modifier.size(btnSize)
+                            ) {
+                                Icon(Icons.Rounded.Lock, "Lock", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(iconSize - 2.dp))
+                            }
+
+                            if (uiState.queueSize > 1) {
+                                IconButton(
+                                    onClick = { pokeHud(); controller.playPreviousInQueue() },
+                                    modifier = Modifier.size(btnSize)
+                                ) {
+                                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(iconSize + 2.dp))
+                                }
+                            }
+
+                            IconButton(
                                 onClick = { pokeHud(); tickHaptic(); controller.seekBy(-settings.doubleTapSeekSeconds * 1000L) },
-                                modifier = Modifier.size(transportBtnSize)
+                                modifier = Modifier.size(btnSize)
                             ) {
-                                Icon(Icons.Rounded.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(if (isNarrowPortrait) 21.dp else 23.dp))
+                                Icon(Icons.Rounded.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(iconSize))
                             }
-                            IconButton(
-                                onClick = { pokeHud(); controller.playPreviousInQueue() },
-                                enabled = uiState.queueSize > 1,
-                                modifier = Modifier.size(transportBtnSize)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.SkipPrevious,
-                                    "Previous",
-                                    tint = if (uiState.queueSize > 1) Color.White else Color.White.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(if (isNarrowPortrait) 24.dp else 26.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { pokeHud(); controller.togglePlayPause() },
+
+                            // Prominent focal Play/Pause button
+                            Surface(
+                                onClick = { pokeHud(); tickHaptic(); controller.togglePlayPause() },
+                                shape = CircleShape,
+                                color = Color.White,
                                 modifier = Modifier.size(playBtnSize)
                             ) {
-                                Icon(
-                                    imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "Play/Pause",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(if (isNarrowPortrait) 30.dp else 34.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = "Play/Pause",
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(if (isCompactWidth) 26.dp else 28.dp)
+                                    )
+                                }
                             }
-                            IconButton(
-                                onClick = { pokeHud(); controller.playNextInQueue() },
-                                enabled = uiState.queueIndex + 1 < uiState.queueSize,
-                                modifier = Modifier.size(transportBtnSize)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.SkipNext,
-                                    "Next",
-                                    tint = if (uiState.queueIndex + 1 < uiState.queueSize) Color.White else Color.White.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(if (isNarrowPortrait) 24.dp else 26.dp)
-                                )
-                            }
+
                             IconButton(
                                 onClick = { pokeHud(); tickHaptic(); controller.seekBy(settings.doubleTapSeekSeconds * 1000L) },
-                                modifier = Modifier.size(transportBtnSize)
+                                modifier = Modifier.size(btnSize)
                             ) {
-                                Icon(Icons.Rounded.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(if (isNarrowPortrait) 21.dp else 23.dp))
+                                Icon(Icons.Rounded.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(iconSize))
                             }
-                        }
 
-                        Row(
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            if (uiState.queueSize > 1 && screenWidthDp >= 520) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { pokeHud(); activeSheet = ActivePlayerSheet.QUEUE }
-                                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                            if (uiState.queueSize > 1) {
+                                IconButton(
+                                    onClick = { pokeHud(); controller.playNextInQueue() },
+                                    enabled = uiState.queueIndex + 1 < uiState.queueSize,
+                                    modifier = Modifier.size(btnSize)
                                 ) {
-                                    Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                    Text("EPISODES", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                    Icon(
+                                        Icons.Rounded.SkipNext,
+                                        "Next",
+                                        tint = if (uiState.queueIndex + 1 < uiState.queueSize) Color.White else Color.White.copy(alpha = 0.32f),
+                                        modifier = Modifier.size(iconSize + 2.dp)
+                                    )
                                 }
                             }
-                            if (screenWidthDp >= 600) {
-                                uiState.activeAudioBadge?.let { badge ->
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable { pokeHud(); activeSheet = ActivePlayerSheet.AUDIO_DECODER }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.GraphicEq, null, tint = NamiAmber, modifier = Modifier.size(14.dp))
-                                        Text(badge, color = NamiAmber, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
+
+                            IconButton(
+                                onClick = { pokeHud(); tickHaptic(); controller.cycleAspectRatio() },
+                                modifier = Modifier.size(btnSize)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AspectRatio,
+                                    "Aspect Ratio",
+                                    tint = if (uiState.aspectRatioMode != AspectRatioMode.FIT) accent else Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(iconSize - 2.dp)
+                                )
                             }
-                            IconButton(onClick = { pokeHud(); controller.cycleAspectRatio() }, modifier = Modifier.size(utilityBtnSize)) {
-                                Icon(Icons.Rounded.AspectRatio, "Aspect Ratio", tint = Color.White, modifier = Modifier.size(20.dp))
+
+                            IconButton(
+                                onClick = { pokeHud(); tickHaptic(); onToggleOrientation() },
+                                modifier = Modifier.size(btnSize)
+                            ) {
+                                Icon(Icons.Rounded.ScreenRotation, "Rotate", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(iconSize - 2.dp))
                             }
-                            IconButton(onClick = onEnterPip, modifier = Modifier.size(utilityBtnSize)) {
-                                Icon(Icons.Rounded.PictureInPictureAlt, "PiP", tint = Color.White, modifier = Modifier.size(20.dp))
+
+                            IconButton(
+                                onClick = onEnterPip,
+                                modifier = Modifier.size(btnSize)
+                            ) {
+                                Icon(Icons.Rounded.PictureInPictureAlt, "PiP", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(iconSize - 2.dp))
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    // ROW 2: Tightly Clustered Bottom Quick-Toggle Bar — instant toggles & pickers right below transport
+                    BottomQuickToggleStrip(
+                        uiState = uiState,
+                        showCustomShortcuts = settings.showPlayerShortcuts,
+                        enabledShortcuts = settings.enabledShortcuts,
+                        accent = accent,
+                        onToggleMute = { pokeHud(); tickHaptic(); controller.toggleMute() },
+                        onToggleCc = {
+                            pokeHud()
+                            tickHaptic()
+                            val hasSubs = uiState.externalSubtitleCues.isNotEmpty() ||
+                                uiState.secondarySubtitleCues.isNotEmpty() ||
+                                uiState.embeddedSubtitleTracks.isNotEmpty()
+                            if (hasSubs) {
+                                controller.toggleSubtitlesEnabled(!uiState.subtitlesEnabled)
+                                controller.showToast(if (!uiState.subtitlesEnabled) "Subtitles ON" else "Subtitles OFF")
+                            } else {
+                                activeSheet = ActivePlayerSheet.SUBTITLES
+                            }
+                        },
+                        onOpenSubtitles = { pokeHud(); activeSheet = ActivePlayerSheet.SUBTITLES },
+                        onOpenAudio = { pokeHud(); activeSheet = ActivePlayerSheet.AUDIO_DECODER },
+                        onOpenSpeed = { pokeHud(); activeSheet = ActivePlayerSheet.SPEED },
+                        onToggleNight = { pokeHud(); tickHaptic(); controller.toggleNightMode() },
+                        onCycleLoop = { pokeHud(); tickHaptic(); controller.cycleRepeatMode() },
+                        onToggleAutoSkip = { pokeHud(); tickHaptic(); controller.toggleAutoSkip() },
+                        onToggleShuffle = { pokeHud(); tickHaptic(); controller.toggleShuffle() },
+                        onOpenQueue = { pokeHud(); activeSheet = ActivePlayerSheet.QUEUE },
+                        onOpenEq = { pokeHud(); activeSheet = ActivePlayerSheet.EQUALIZER },
+                        onScreenshot = { pokeHud(); tickHaptic(); controller.captureScreenshot(activeSurfaceView) },
+                        onBackgroundPlay = { pokeHud(); onStartBackgroundPlay() },
+                        onOpenAb = { pokeHud(); activeSheet = ActivePlayerSheet.AB_REPEAT },
+                        onOpenSleep = { pokeHud(); activeSheet = ActivePlayerSheet.SLEEP_TIMER },
+                        onOpenChapters = { pokeHud(); activeSheet = ActivePlayerSheet.CHAPTERS },
+                        onOpenScenes = { pokeHud(); activeSheet = ActivePlayerSheet.SCENES },
+                        onOpenMoreTools = { pokeHud(); activeSheet = ActivePlayerSheet.MORE_TOOLS }
+                    )
                 }
             }
         }
@@ -1386,303 +1356,434 @@ fun VideoPlayerScreen(
 }
 
 @Composable
-private fun ExpandableShortcutBar(
-    uiState: PlayerUiState,
-    enabledShortcuts: Set<PlayerShortcutItem>,
-    expanded: Boolean,
-    accent: Color,
-    onToggleExpand: () -> Unit,
-    onCustomise: () -> Unit,
-    onTrigger: (PlayerShortcutItem) -> Unit
+private fun TopStatusClockBattery(
+    showClock: Boolean,
+    showBattery: Boolean,
+    getBatteryPercent: () -> Int
 ) {
-    val activeItems = remember(enabledShortcuts) {
-        PlayerShortcutItem.entries.filter { it in enabledShortcuts }
-    }
-
-    if (!expanded) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            activeItems.take(5).forEach { item ->
-                val isHighlighted = isShortcutActive(item, uiState)
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(if (isHighlighted) accent.copy(alpha = 0.28f) else Color(0x9912141A))
-                        .clickable { onTrigger(item) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (item == PlayerShortcutItem.SPEED) {
-                        Text(
-                            text = MediaFormatters.formatSpeed(uiState.playbackSpeed).replace(".0x", "X").uppercase(),
-                            color = if (isHighlighted) accent else Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else {
-                        Icon(iconForShortcut(item, uiState), item.label, tint = if (isHighlighted) accent else Color.White, modifier = Modifier.size(19.dp))
-                    }
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x8812141A))
-                    .clickable(onClick = onToggleExpand),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Expand shortcuts", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
+    var clockText by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
+    var batteryPct by remember { mutableIntStateOf(getBatteryPercent()) }
+    LaunchedEffect(showClock, showBattery) {
+        while (true) {
+            clockText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            batteryPct = getBatteryPercent()
+            delay(30_000L)
         }
-    } else {
-        LazyRow(
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            item { ExpandedShortcutColumn(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, null, "Hide", false, accent, onToggleExpand) }
-            item { ExpandedShortcutColumn(Icons.Rounded.Edit, null, "Edit", false, accent, onCustomise) }
-            items(activeItems) { item ->
-                val isHighlighted = isShortcutActive(item, uiState)
-                ExpandedShortcutColumn(
-                    icon = if (item == PlayerShortcutItem.SPEED) null else iconForShortcut(item, uiState),
-                    textBadge = if (item == PlayerShortcutItem.SPEED) MediaFormatters.formatSpeed(uiState.playbackSpeed).replace(".0x", "X").uppercase() else null,
-                    label = shortcutShortLabel(item),
-                    active = isHighlighted,
-                    accent = accent,
-                    onClick = { onTrigger(item) }
-                )
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (showClock) {
+            Text(clockText, color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
+        }
+        if (showBattery) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.BatteryStd, null, tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(12.dp))
+                Text("$batteryPct%", color = Color.White.copy(alpha = 0.65f), fontSize = 10.5.sp)
             }
         }
     }
 }
 
 @Composable
-private fun ExpandedShortcutColumn(
-    icon: ImageVector? = null,
-    textBadge: String? = null,
-    label: String,
-    active: Boolean,
+private fun BottomQuickToggleStrip(
+    uiState: PlayerUiState,
+    showCustomShortcuts: Boolean,
+    enabledShortcuts: Set<PlayerShortcutItem>,
     accent: Color,
-    onClick: () -> Unit
+    onToggleMute: () -> Unit,
+    onToggleCc: () -> Unit,
+    onOpenSubtitles: () -> Unit,
+    onOpenAudio: () -> Unit,
+    onOpenSpeed: () -> Unit,
+    onToggleNight: () -> Unit,
+    onCycleLoop: () -> Unit,
+    onToggleAutoSkip: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenEq: () -> Unit,
+    onScreenshot: () -> Unit,
+    onBackgroundPlay: () -> Unit,
+    onOpenAb: () -> Unit,
+    onOpenSleep: () -> Unit,
+    onOpenChapters: () -> Unit,
+    onOpenScenes: () -> Unit,
+    onOpenMoreTools: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.width(52.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+    val hasActiveSub = uiState.subtitlesEnabled && (
+        uiState.externalSubtitleCues.isNotEmpty() ||
+            uiState.secondarySubtitleCues.isNotEmpty() ||
+            uiState.embeddedSubtitleTracks.any { it.isSelected }
+        )
+    val speedLabel = MediaFormatters.formatSpeed(uiState.playbackSpeed).replace(".0x", "x")
+    val loopLabel = when (uiState.repeatMode) {
+        RepeatModeOption.OFF -> "Loop"
+        RepeatModeOption.ONE -> "Loop 1"
+        RepeatModeOption.ALL -> "Loop All"
+    }
+
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        contentPadding = PaddingValues(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(if (active) accent.copy(alpha = 0.28f) else Color(0xAA161820)),
-            contentAlignment = Alignment.Center
-        ) {
-            if (textBadge != null) {
-                Text(textBadge, color = if (active) accent else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            } else if (icon != null) {
-                Icon(icon, label, tint = if (active) accent else Color.White, modifier = Modifier.size(19.dp))
+        // Core one-tap toggles & compact media pickers clustered right beneath Play/Pause
+        item(key = "mute") {
+            FullscreenTogglePill(
+                icon = if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                label = if (uiState.isMuted) "Muted" else "Mute",
+                active = uiState.isMuted,
+                isToggle = true,
+                accent = accent,
+                onClick = onToggleMute
+            )
+        }
+        item(key = "cc_toggle") {
+            FullscreenTogglePill(
+                icon = Icons.Rounded.ClosedCaption,
+                label = if (hasActiveSub) "CC On" else "CC",
+                active = hasActiveSub,
+                isToggle = true,
+                accent = accent,
+                onClick = onToggleCc
+            )
+        }
+        item(key = "subtitles") {
+            FullscreenTogglePill(
+                icon = Icons.AutoMirrored.Rounded.ViewList,
+                label = "Subs",
+                active = uiState.externalSubtitleName != null || uiState.secondarySubtitleName != null,
+                isToggle = false,
+                accent = accent,
+                onClick = onOpenSubtitles
+            )
+        }
+        item(key = "audio") {
+            FullscreenTogglePill(
+                icon = Icons.Rounded.Audiotrack,
+                label = uiState.activeAudioBadge?.take(7) ?: "Audio",
+                active = uiState.audioDelayMs != 0L,
+                isToggle = false,
+                accent = accent,
+                onClick = onOpenAudio
+            )
+        }
+        item(key = "speed") {
+            FullscreenTogglePill(
+                icon = Icons.Rounded.FastForward,
+                label = speedLabel,
+                active = abs(uiState.playbackSpeed - 1.0f) > 0.02f,
+                isToggle = false,
+                accent = accent,
+                onClick = onOpenSpeed
+            )
+        }
+        item(key = "night") {
+            FullscreenTogglePill(
+                icon = Icons.Rounded.NightlightRound,
+                label = "Night",
+                active = uiState.isNightModeVisual,
+                isToggle = true,
+                accent = accent,
+                onClick = onToggleNight
+            )
+        }
+        item(key = "loop") {
+            FullscreenTogglePill(
+                icon = if (uiState.repeatMode == RepeatModeOption.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                label = loopLabel,
+                active = uiState.repeatMode != RepeatModeOption.OFF,
+                isToggle = true,
+                accent = accent,
+                onClick = onCycleLoop
+            )
+        }
+        if (uiState.queueSize > 1 || uiState.chapters.isNotEmpty()) {
+            item(key = "autoskip") {
+                FullscreenTogglePill(
+                    icon = Icons.Rounded.FastForward,
+                    label = "AutoSkip",
+                    active = uiState.autoSkipEnabled,
+                    isToggle = true,
+                    accent = NamiAmber,
+                    onClick = onToggleAutoSkip
+                )
             }
         }
-        Text(
-            text = label,
-            color = if (active) accent else Color.White.copy(alpha = 0.9f),
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (uiState.queueSize > 1) {
+            item(key = "episodes") {
+                FullscreenTogglePill(
+                    icon = Icons.Rounded.KeyboardArrowUp,
+                    label = "Episodes",
+                    active = false,
+                    isToggle = false,
+                    accent = accent,
+                    onClick = onOpenQueue
+                )
+            }
+        }
+        item(key = "decoder") {
+            FullscreenTogglePill(
+                icon = Icons.Rounded.Memory,
+                label = uiState.decoderMode.shortLabel,
+                active = uiState.decoderMode != DecoderMode.HARDWARE,
+                isToggle = false,
+                accent = accent,
+                onClick = onOpenAudio
+            )
+        }
+
+        // User-customizable shortcut toggles seamlessly integrated into the same tight bottom dock
+        if (showCustomShortcuts) {
+            if (PlayerShortcutItem.EQUALIZER in enabledShortcuts || uiState.equalizerConfig.enabled) {
+                item(key = "eq") {
+                    FullscreenTogglePill(
+                        icon = Icons.Rounded.Equalizer,
+                        label = "EQ",
+                        active = uiState.equalizerConfig.enabled,
+                        isToggle = true,
+                        accent = accent,
+                        onClick = onOpenEq
+                    )
+                }
+            }
+            if (uiState.queueSize > 1 && (PlayerShortcutItem.SHUFFLE in enabledShortcuts || uiState.shuffleEnabled)) {
+                item(key = "shuffle") {
+                    FullscreenTogglePill(
+                        icon = Icons.Rounded.Shuffle,
+                        label = "Shuffle",
+                        active = uiState.shuffleEnabled,
+                        isToggle = true,
+                        accent = accent,
+                        onClick = onToggleShuffle
+                    )
+                }
+            }
+            if (PlayerShortcutItem.SCREENSHOT in enabledShortcuts) {
+                item(key = "shot") {
+                    FullscreenTogglePill(
+                        icon = Icons.Rounded.CameraAlt,
+                        label = "Shot",
+                        active = false,
+                        isToggle = false,
+                        accent = accent,
+                        onClick = onScreenshot
+                    )
+                }
+            }
+            if (PlayerShortcutItem.BACKGROUND in enabledShortcuts) {
+                item(key = "bg") {
+                    FullscreenTogglePill(
+                        icon = Icons.Rounded.Headphones,
+                        label = "BG",
+                        active = false,
+                        isToggle = false,
+                        accent = accent,
+                        onClick = onBackgroundPlay
+                    )
+                }
+            }
+            if (PlayerShortcutItem.AB_REPEAT in enabledShortcuts || uiState.abRepeat.pointAMs != null) {
+                item(key = "ab") {
+                    FullscreenTogglePill(
+                        icon = Icons.Rounded.Repeat,
+                        label = "A–B",
+                        active = uiState.abRepeat.pointAMs != null,
+                        isToggle = true,
+                        accent = NamiAmber,
+                        onClick = onOpenAb
+                    )
+                }
+            }
+            if (PlayerShortcutItem.SLEEP_TIMER in enabledShortcuts || uiState.sleepTimerRemainingSec != null || uiState.sleepAtEndOfMedia) {
+                item(key = "sleep") {
+                    FullscreenTogglePill(
+                        icon = Icons.Rounded.Bedtime,
+                        label = "Sleep",
+                        active = uiState.sleepTimerRemainingSec != null || uiState.sleepAtEndOfMedia,
+                        isToggle = true,
+                        accent = NamiAmber,
+                        onClick = onOpenSleep
+                    )
+                }
+            }
+            if (PlayerShortcutItem.CHAPTERS in enabledShortcuts && uiState.chapters.isNotEmpty()) {
+                item(key = "chapters") {
+                    FullscreenTogglePill(
+                        icon = Icons.AutoMirrored.Rounded.ViewList,
+                        label = "Chapters",
+                        active = false,
+                        isToggle = false,
+                        accent = accent,
+                        onClick = onOpenChapters
+                    )
+                }
+            }
+            if (PlayerShortcutItem.SCENES in enabledShortcuts) {
+                item(key = "scenes") {
+                    FullscreenTogglePill(
+                        icon = Icons.Rounded.ViewCarousel,
+                        label = "Scenes",
+                        active = false,
+                        isToggle = false,
+                        accent = accent,
+                        onClick = onOpenScenes
+                    )
+                }
+            }
+        }
+
+        item(key = "more_tools") {
+            FullscreenTogglePill(
+                icon = Icons.Rounded.MoreHoriz,
+                label = "Tools",
+                active = uiState.colorConfig.isModified || uiState.isMirrored || uiState.rotationDegrees != 0,
+                isToggle = false,
+                accent = accent,
+                onClick = onOpenMoreTools
+            )
+        }
     }
 }
 
-private fun shortcutShortLabel(item: PlayerShortcutItem): String = when (item) {
-    PlayerShortcutItem.EQUALIZER -> "EQ"
-    PlayerShortcutItem.SPEED -> "Speed"
-    PlayerShortcutItem.SCREENSHOT -> "Shot"
-    PlayerShortcutItem.BACKGROUND -> "Audio"
-    PlayerShortcutItem.ROTATION -> "Rotate"
-    PlayerShortcutItem.CHAPTERS -> "Chapters"
-    PlayerShortcutItem.SCENES -> "Scenes"
-    PlayerShortcutItem.AB_REPEAT -> "A-B"
-    PlayerShortcutItem.SLEEP_TIMER -> "Sleep"
-    PlayerShortcutItem.MUTE -> "Mute"
-    PlayerShortcutItem.LOOP -> "Loop"
-    PlayerShortcutItem.SHUFFLE -> "Shuffle"
-    PlayerShortcutItem.NIGHT_MODE -> "Night"
-}
-
-private fun isShortcutActive(item: PlayerShortcutItem, uiState: PlayerUiState): Boolean = when (item) {
-    PlayerShortcutItem.EQUALIZER -> uiState.equalizerConfig.enabled
-    PlayerShortcutItem.SPEED -> uiState.playbackSpeed != 1.0f
-    PlayerShortcutItem.CHAPTERS -> uiState.chapters.isNotEmpty()
-    PlayerShortcutItem.AB_REPEAT -> uiState.abRepeat.pointAMs != null
-    PlayerShortcutItem.SLEEP_TIMER -> uiState.sleepTimerRemainingSec != null || uiState.sleepAtEndOfMedia
-    PlayerShortcutItem.MUTE -> uiState.isMuted
-    PlayerShortcutItem.LOOP -> uiState.repeatMode != RepeatModeOption.OFF
-    PlayerShortcutItem.SHUFFLE -> uiState.shuffleEnabled
-    PlayerShortcutItem.NIGHT_MODE -> uiState.isNightModeVisual
-    else -> false
-}
-
-private fun iconForShortcut(item: PlayerShortcutItem, uiState: PlayerUiState): ImageVector = when (item) {
-    PlayerShortcutItem.EQUALIZER -> Icons.Rounded.Equalizer
-    PlayerShortcutItem.SPEED -> Icons.Rounded.FastForward
-    PlayerShortcutItem.SCREENSHOT -> Icons.Rounded.CameraAlt
-    PlayerShortcutItem.BACKGROUND -> Icons.Rounded.Headphones
-    PlayerShortcutItem.ROTATION -> Icons.Rounded.ScreenRotation
-    PlayerShortcutItem.CHAPTERS -> Icons.AutoMirrored.Rounded.ViewList
-    PlayerShortcutItem.SCENES -> Icons.Rounded.ViewCarousel
-    PlayerShortcutItem.AB_REPEAT -> Icons.Rounded.Repeat
-    PlayerShortcutItem.SLEEP_TIMER -> Icons.Rounded.Bedtime
-    PlayerShortcutItem.MUTE -> if (uiState.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp
-    PlayerShortcutItem.LOOP -> if (uiState.repeatMode == RepeatModeOption.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
-    PlayerShortcutItem.SHUFFLE -> Icons.Rounded.Shuffle
-    PlayerShortcutItem.NIGHT_MODE -> Icons.Rounded.NightlightRound
+@Composable
+private fun FullscreenTogglePill(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    isToggle: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) accent.copy(alpha = 0.24f) else Color(0xB814151B),
+        border = BorderStroke(
+            width = 0.6.dp,
+            color = if (active) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.13f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.5.dp, vertical = 5.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (isToggle) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(if (active) accent else Color.White.copy(alpha = 0.28f))
+                )
+            }
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (active) Color.White else Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                color = if (active) Color.White else Color.White.copy(alpha = 0.88f),
+                fontSize = 10.5.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
 }
 
 @Composable
 private fun EpisodeActionPillRow(
     controller: NamiPlayerController,
     uiState: PlayerUiState,
-    screenWidthDp: Int,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onToggleAutoSkip: () -> Unit,
     onSkipIntro: () -> Unit,
     onOpenAb: () -> Unit,
     onOpenChapters: () -> Unit,
-    onOpenQueue: () -> Unit,
-    onOpenAudio: () -> Unit
+    onStepFrame: (Boolean) -> Unit
 ) {
     val prog by controller.progress.collectAsState()
     val introChapter = uiState.introChapter
     val inIntroChapter = introChapter != null && prog.positionMs in introChapter.startMs until introChapter.endMs
     val showFallbackSkip = introChapter == null && prog.durationMs > 300_000L && prog.positionMs in 2_000L..180_000L
+    val showSkip = inIntroChapter || showFallbackSkip
+    val hasChapter = !prog.activeChapterTitle.isNullOrBlank()
+    val hasAb = uiState.abRepeat.pointAMs != null
+    val showFrameStep = !uiState.isPlaying
+
+    if (!showSkip && !hasChapter && !hasAb && !showFrameStep) return
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (uiState.queueSize > 1) {
-                Surface(
-                    onClick = onPrev,
-                    enabled = uiState.queueIndex > 0,
-                    shape = RoundedCornerShape(99.dp),
-                    color = Color(0x99101217),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
-                ) {
-                    Row(Modifier.padding(horizontal = 9.dp, vertical = 4.5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Icon(Icons.Rounded.SkipPrevious, null, tint = if (uiState.queueIndex > 0) Color.White else TextSecondary, modifier = Modifier.size(13.dp))
-                        Text("Prev", color = if (uiState.queueIndex > 0) Color.White else TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
+        if (showFrameStep) {
+            Surface(
+                onClick = { onStepFrame(false) },
+                shape = RoundedCornerShape(99.dp),
+                color = Color(0xAA12141A),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f))
+            ) {
+                Text("-1F", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             }
-            if (uiState.queueSize > 1 && screenWidthDp < 520) {
-                Surface(
-                    onClick = onOpenQueue,
-                    shape = RoundedCornerShape(99.dp),
-                    color = Color(0x99101217),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
-                ) {
-                    Text("Episodes (${uiState.queueSize})", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.5.dp))
-                }
-            }
-            if (!prog.activeChapterTitle.isNullOrBlank()) {
-                Surface(
-                    onClick = onOpenChapters,
-                    shape = RoundedCornerShape(99.dp),
-                    color = Color(0xAA12141A),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
-                ) {
-                    Text(
-                        text = prog.activeChapterTitle.orEmpty(),
-                        color = Color.White,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.5.dp)
-                    )
-                }
-            }
-            if (uiState.abRepeat.pointAMs != null) {
-                Surface(
-                    onClick = onOpenAb,
-                    shape = RoundedCornerShape(99.dp),
-                    color = Color(0xBB161820),
-                    border = BorderStroke(0.5.dp, NamiAmber.copy(alpha = 0.45f))
-                ) {
-                    val a = MediaFormatters.formatDuration(uiState.abRepeat.pointAMs)
-                    val b = uiState.abRepeat.pointBMs?.let { MediaFormatters.formatDuration(it) } ?: "..."
-                    Text("A–B $a→$b", color = NamiAmber, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.5.dp))
-                }
+            Surface(
+                onClick = { onStepFrame(true) },
+                shape = RoundedCornerShape(99.dp),
+                color = Color(0xAA12141A),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f))
+            ) {
+                Text("+1F", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             }
         }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (screenWidthDp < 600) {
-                uiState.activeAudioBadge?.let { badge ->
-                    Surface(
-                        onClick = onOpenAudio,
-                        shape = RoundedCornerShape(99.dp),
-                        color = Color(0x99101217),
-                        border = BorderStroke(0.5.dp, NamiAmber.copy(alpha = 0.4f))
-                    ) {
-                        Text(badge, color = NamiAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.5.dp))
-                    }
-                }
+        if (hasChapter) {
+            Surface(
+                onClick = onOpenChapters,
+                shape = RoundedCornerShape(99.dp),
+                color = Color(0xAA12141A),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
+            ) {
+                Text(
+                    text = prog.activeChapterTitle.orEmpty(),
+                    color = Color.White,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                )
             }
-            if (inIntroChapter || showFallbackSkip) {
-                val label = introChapter?.takeIf { inIntroChapter }?.let { "Skip ${it.title}" } ?: "Skip Intro"
-                Surface(
-                    onClick = onSkipIntro,
-                    shape = RoundedCornerShape(99.dp),
-                    color = Color(0xCCFFFFFF),
-                    shadowElevation = 4.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(label, color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Icon(Icons.Rounded.FastForward, null, tint = Color.Black, modifier = Modifier.size(13.dp))
-                    }
-                }
+        }
+        if (hasAb) {
+            Surface(
+                onClick = onOpenAb,
+                shape = RoundedCornerShape(99.dp),
+                color = Color(0xBB161820),
+                border = BorderStroke(0.5.dp, NamiAmber.copy(alpha = 0.45f))
+            ) {
+                val a = MediaFormatters.formatDuration(uiState.abRepeat.pointAMs!!)
+                val b = uiState.abRepeat.pointBMs?.let { MediaFormatters.formatDuration(it) } ?: "..."
+                Text("A–B $a→$b", color = NamiAmber, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
             }
-            if (uiState.queueSize > 1 || uiState.chapters.isNotEmpty()) {
-                Surface(
-                    onClick = onToggleAutoSkip,
-                    shape = RoundedCornerShape(99.dp),
-                    color = if (uiState.autoSkipEnabled) Color(0xCC1E2028) else Color(0x99101217),
-                    border = BorderStroke(0.5.dp, if (uiState.autoSkipEnabled) NamiAmber.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.14f))
+        }
+        if (showSkip) {
+            val label = introChapter?.takeIf { inIntroChapter }?.let { "Skip ${it.title}" } ?: "Skip Intro"
+            Surface(
+                onClick = onSkipIntro,
+                shape = RoundedCornerShape(99.dp),
+                color = Color(0xE6FFFFFF),
+                shadowElevation = 4.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Row(Modifier.padding(horizontal = 9.dp, vertical = 4.5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(if (uiState.autoSkipEnabled) NamiAmber else Color.White.copy(alpha = 0.35f)))
-                        Text("Auto skip", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-            if (uiState.queueSize > 1) {
-                Surface(
-                    onClick = onNext,
-                    enabled = uiState.queueIndex + 1 < uiState.queueSize,
-                    shape = RoundedCornerShape(99.dp),
-                    color = Color(0x99101217),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
-                ) {
-                    Row(Modifier.padding(horizontal = 9.dp, vertical = 4.5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("Next", color = if (uiState.queueIndex + 1 < uiState.queueSize) Color.White else TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-                        Icon(Icons.Rounded.SkipNext, null, tint = if (uiState.queueIndex + 1 < uiState.queueSize) Color.White else TextSecondary, modifier = Modifier.size(13.dp))
-                    }
+                    Text(label, color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.FastForward, null, tint = Color.Black, modifier = Modifier.size(13.dp))
                 }
             }
         }
@@ -1876,7 +1977,10 @@ private fun StyledDualSubtitleOverlay(
     val secondaryText = prog.activeSecondarySubtitleText
     if (primaryCues.isEmpty() && secondaryText.isNullOrBlank()) return
 
-    val bottomPaddingDp = (viewportSize.height.coerceAtLeast(600) * style.bottomMarginPercent / 3f).coerceIn(14f, 220f).dp
+    val density = LocalDensity.current
+    val bottomPaddingDp = with(density) {
+        (viewportSize.height.coerceAtLeast(600) * style.bottomMarginPercent).toDp()
+    }.coerceIn(14.dp, 220.dp)
     val composeFont = when (style.fontFamily) {
         SubtitleFontFamily.SANS -> FontFamily.SansSerif
         SubtitleFontFamily.SERIF -> FontFamily.Serif
@@ -1913,7 +2017,6 @@ private fun StyledDualSubtitleOverlay(
         val anchoredCues = primaryCues.filterNot { it.posXFrac != null && it.posYFrac != null }
 
         // Render `\pos(x,y)` positioned cues cleanly at exact normalized screen coordinates
-        val density = LocalDensity.current
         positionedCues.forEach { cue ->
             val xPx = ((cue.posXFrac ?: 0.5f) * viewportSize.width).roundToInt()
             val yPx = ((cue.posYFrac ?: 0.85f) * viewportSize.height).roundToInt()
@@ -2307,7 +2410,7 @@ private fun isInCenterGestureZone(x: Float, y: Float, viewport: IntSize): Boolea
     val h = viewport.height.coerceAtLeast(1).toFloat()
     val xFrac = x / w
     val yFrac = y / h
-    return xFrac in 0.06f..0.94f && yFrac in 0.18f..0.76f
+    return xFrac in 0.06f..0.94f && yFrac in 0.14f..0.74f
 }
 
 private fun applyColorGradingEffect(view: TextureView, config: VideoColorConfig) {

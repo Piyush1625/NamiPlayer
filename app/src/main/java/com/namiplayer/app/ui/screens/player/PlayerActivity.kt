@@ -153,12 +153,17 @@ class PlayerActivity : ComponentActivity() {
             applyDefaultOrientation(initial.defaultOrientation, 0, 0)
         }
 
-        // Only push PiP Binder IPC when isPlaying or video dimensions actually change (ZERO tick lag!)
+        // Only push PiP Binder IPC & wake-screen flag when isPlaying or video dimensions actually change (ZERO tick lag!)
         lifecycleScope.launch {
             controller.uiState
                 .map { Triple(it.isPlaying, it.videoWidth, it.videoHeight) }
                 .distinctUntilChanged()
-                .collect { (_, w, h) ->
+                .collect { (playing, w, h) ->
+                    if (playing) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
                     updatePipParams()
                     if (!userLockedOrientation && w > 0 && h > 0) {
                         val orient = app.container.settingsRepository.settingsFlow.first().defaultOrientation
@@ -408,6 +413,9 @@ class PlayerActivity : ComponentActivity() {
     private fun setVolumeWithBoost(percent: Float, allow200Boost: Boolean) {
         val maxAllowed = if (allow200Boost) 200f else 100f
         val clamped = percent.coerceIn(0f, maxAllowed)
+        if (clamped > 0f) {
+            controller.unmuteIfMuted()
+        }
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val systemPct = clamped.coerceAtMost(100f)
         val targetVol = ((systemPct / 100f) * max).toInt().coerceIn(0, max)

@@ -1,7 +1,9 @@
 package com.namiplayer.app
 
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import com.namiplayer.app.data.model.DecoderMode
 import com.namiplayer.app.data.model.EpisodeMetadataParser
 import com.namiplayer.app.data.model.EqualizerConfig
 import com.namiplayer.app.data.repository.LyricsAndAudioMetaRepository
@@ -9,6 +11,8 @@ import com.namiplayer.app.data.repository.M3uPlaylistCodec
 import com.namiplayer.app.data.repository.SubtitleParser
 import com.namiplayer.app.player.IntroFingerprintDetector
 import com.namiplayer.app.player.NamiDspAudioProcessor
+import com.namiplayer.app.player.PlaybackRecoveryPolicy
+import com.namiplayer.app.player.RecoveryAction
 import com.namiplayer.app.player.ReplayGainParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -221,5 +225,97 @@ class V5EnginesUnitTest {
         assertTrue("Expected chorus ($chorusAvg) much taller than quiet intro ($introAvg)", chorusAvg > introAvg + 0.45)
         assertTrue("Expected chorus ($chorusAvg) not squashed by single spike", chorusAvg > 0.80)
         assertTrue("Expected outro ($outroAvg) above intro ($introAvg) and below chorus ($chorusAvg)", outroAvg > introAvg && outroAvg < chorusAvg)
+    }
+
+    @Test
+    fun playbackRecoveryPolicy_recoversMidVideoErrorsAndCompletesNearEof() {
+        val thirtyMinMs = 30L * 60L * 1000L
+        val oneHourMs = 60L * 60L * 1000L
+
+        // Transient mid-video IO / timeout / AudioTrack errors auto-recover in place first, then rebuild
+        assertEquals(
+            RecoveryAction.RETRY_IN_PLACE,
+            PlaybackRecoveryPolicy.decide(
+                errorCode = PlaybackException.ERROR_CODE_TIMEOUT,
+                positionMs = thirtyMinMs,
+                durationMs = oneHourMs,
+                decoderMode = DecoderMode.HARDWARE,
+                hasQueue = true,
+                consecutiveAttempts = 0
+            )
+        )
+        assertEquals(
+            RecoveryAction.REBUILD_AT_POSITION,
+            PlaybackRecoveryPolicy.decide(
+                errorCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                positionMs = thirtyMinMs,
+                durationMs = oneHourMs,
+                decoderMode = DecoderMode.HARDWARE,
+                hasQueue = true,
+                consecutiveAttempts = 1
+            )
+        )
+        assertEquals(
+            RecoveryAction.SHOW_ERROR,
+            PlaybackRecoveryPolicy.decide(
+                errorCode = PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+                positionMs = thirtyMinMs,
+                durationMs = oneHourMs,
+                decoderMode = DecoderMode.HARDWARE,
+                hasQueue = true,
+                consecutiveAttempts = 2
+            )
+        )
+
+        // Decoder error falls back to SW for the session without exhausting retries prematurely
+        assertEquals(
+            RecoveryAction.FALLBACK_SOFTWARE_SESSION,
+            PlaybackRecoveryPolicy.decide(
+                errorCode = PlaybackException.ERROR_CODE_DECODING_FAILED,
+                positionMs = thirtyMinMs,
+                durationMs = oneHourMs,
+                decoderMode = DecoderMode.HARDWARE,
+                hasQueue = true,
+                consecutiveAttempts = 0
+            )
+        )
+
+        // Near-EOF source error completes episode cleanly
+        assertEquals(
+            RecoveryAction.COMPLETE_NEAR_EOF,
+            PlaybackRecoveryPolicy.decide(
+                errorCode = PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                positionMs = oneHourMs - 10_000L,
+                durationMs = oneHourMs,
+                decoderMode = DecoderMode.HARDWARE,
+                hasQueue = true,
+                consecutiveAttempts = 0
+            )
+        )
+    }
+
+    @Test
+    fun dspAudioProcessor_sanitizesNonFiniteSamplesAndHandlesLiveDelayChange() {
+        val dsp = NamiDspAudioProcessor()
+        dsp.configure(AudioFormat(48000, 2, C.ENCODING_PCM_FLOAT))
+        dsp.updateConfig(EqualizerConfig(enabled = true, bandLevelsMb = listOf(400, 300, 200, 0, 0, 0, 200, 300, 400, 200)))
+        dsp.flush()
+
+        // Mutate delay live (simulating Main-thread call) before audio-thread queueInput
+        dsp.setAudioDelayMs(100L)
+
+        val input = ByteBuffer.allocateDirect(8 * 2 * 4).order(ByteOrder.LITTLE_ENDIAN)
+        input.putFloat(Float.NaN)
+        input.putFloat(Float.POSITIVE_INFINITY)
+        repeat(14) { input.putFloat(0.25f) }
+        input.flip()
+
+        dsp.queueInput(input)
+        val out = dsp.output
+        assertEquals(8 * 2 * 4, out.remaining())
+        while (out.hasRemaining()) {
+            val s = out.float
+            assertTrue("Expected finite sanitized sample, got $s", s.isFinite())
+        }
     }
 }
