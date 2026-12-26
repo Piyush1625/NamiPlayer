@@ -1,10 +1,22 @@
-# NamiPlayer v5.5.0
+# NamiPlayer v5.6.0
 
 <p align="center">
   <strong>Flagship 120Hz Native Android Video, Audiophile Music, SMB/DLNA & TV/Auto Media Player</strong><br/>
   Pure Neutral Obsidian & Pure Black OLED Identity — built natively with Kotlin, Jetpack Compose & Pure Apache-2.0 AndroidX Media3 (ExoPlayer).<br/>
   100% Free • Zero Ads • Zero Tracking • Google Play Store Compliant
 </p>
+
+---
+
+## What's New in v5.6.0 (Restored Top Circular Shortcut Tiles & High-Weight Settings Redesign)
+
+### Fullscreen Player Layout Refinement
+- **Restored Top-Left Circular Shortcut Tiles**: Moved the expandable circular quick-shortcut tiles (`ExpandableShortcutBar`) back below the top title bar alongside the compact top-right Cast/Audio/Subtitles/Decoder/Menu controls, keeping the bottom area clean with just the seekbar and the close-together centered transport capsule.
+- **Audio Badge Sanitization**: Filtered invalid/undefined language codes (e.g. `und` or symbols) out of `activeAudioBadge`.
+
+### Weighted Settings Page Redesign
+- **Flagship Hero Status Card**: Added an elevated header card at the top of Settings with live quick-action tiles for **Theme**, **Decoder**, and **Display Refresh Rate**, plus a dismissible backup status banner.
+- **Substantial Grouped Cards & Icon Wells**: Replaced flat borderless rows with elevated rounded Obsidian cards, accented section bars, `38dp` tinted icon wells that illuminate on active toggles, stronger `14.5sp` semibold typography, and crisp value pills with chevrons.
 
 ---
 

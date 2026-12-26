@@ -3,12 +3,14 @@ package com.namiplayer.app.ui.screens.settings
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,6 +29,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.BatteryStd
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checkroom
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
@@ -50,6 +54,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.ScreenRotation
@@ -61,8 +66,10 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,11 +81,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.namiplayer.app.BuildConfig
@@ -130,9 +139,14 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val settings by settingsViewModel.settings.collectAsState()
+    val backupMessage by settingsViewModel.backupMessage.collectAsState()
     val libraryState by libraryViewModel.uiState.collectAsState()
     val accent = MaterialTheme.colorScheme.primary
     var activeDialog by remember { mutableStateOf(SettingsDialog.NONE) }
+
+    val maxHz = remember(context) {
+        (context as? Activity)?.let { RefreshRateMatcher.getMaxSupportedRefreshRate(it) } ?: 60f
+    }
 
     val backupExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -143,344 +157,480 @@ fun SettingsScreen(
     ) { uri -> if (uri != null) settingsViewModel.restoreBackup(uri) }
 
     val displaySummary = buildList {
-        if (settings.showRemainingTime) add("Remaining Time")
+        if (settings.showRemainingTime) add("Remaining")
         if (settings.showPlaybackClock) add("Clock")
-        if (settings.showPlaybackBattery) add("Battery Percentage")
-    }.joinToString(", ").ifBlank { "None" }
+        if (settings.showPlaybackBattery) add("Battery")
+    }.joinToString(" • ").ifBlank { "Hidden" }
+
+    val themeShortLabel = when (settings.themeMode) {
+        AppThemeMode.OBSIDIAN_DARK -> "Obsidian"
+        AppThemeMode.PURE_BLACK_OLED -> "OLED"
+        AppThemeMode.SYSTEM_DYNAMIC -> "Dynamic"
+        AppThemeMode.LIGHT -> "Light"
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        NamiBrandHeader(title = "Nami Player")
+        NamiBrandHeader(title = "Settings")
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 48.dp)
+            contentPadding = PaddingValues(top = 6.dp, bottom = 56.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // ======================== FILES ========================
-            item { SettingsSectionTitle("Files") }
-
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.VisibilityOff,
-                    title = "Blacklist",
-                    subtitle = if (libraryState.hiddenFolders.isEmpty()) {
-                        "Control which folders are visible or hidden."
-                    } else {
-                        "${libraryState.hiddenFolders.size} folder(s) hidden"
-                    },
-                    onClick = { activeDialog = SettingsDialog.BLACKLIST }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Description,
-                    title = "Show hidden files",
-                    subtitle = "Include dot-prefixed media items returned by MediaStore.",
-                    checked = settings.showHiddenFiles,
-                    onCheckedChange = { settingsViewModel.setShowHiddenFiles(it) }
+            // ======================== HERO STATUS CARD ========================
+            item(key = "hero_card") {
+                SettingsHeroCard(
+                    themeLabel = themeShortLabel,
+                    accentColor = Color(settings.accentColor.colorHex),
+                    decoderShortLabel = settings.decoderMode.shortLabel,
+                    refreshHz = maxHz.roundToInt(),
+                    highRefreshEnabled = settings.highRefreshRate120Hz,
+                    accent = accent,
+                    onOpenAppearance = { activeDialog = SettingsDialog.APPEARANCE },
+                    onOpenDecoder = { activeDialog = SettingsDialog.DECODER },
+                    onToggleRefresh = { settingsViewModel.setHighRefreshRate120Hz(!settings.highRefreshRate120Hz) }
                 )
             }
 
-            item { SettingsDivider() }
+            if (!backupMessage.isNullOrBlank()) {
+                item(key = "backup_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = accent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = backupMessage.orEmpty(),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { settingsViewModel.consumeBackupMessage() },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Rounded.Close, "Dismiss", tint = accent, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ======================== FILES & LIBRARY ========================
+            item(key = "sec_files") {
+                SettingsSectionHeader(title = "Files & Library", badge = "Storage")
+            }
+            item(key = "card_files") {
+                SettingsGroupCard {
+                    SettingsClickRow(
+                        icon = Icons.Rounded.VisibilityOff,
+                        title = "Folder Blacklist",
+                        subtitle = "Hide unwanted folders from your media library",
+                        valueBadge = if (libraryState.hiddenFolders.isEmpty()) "None" else "${libraryState.hiddenFolders.size} hidden",
+                        onClick = { activeDialog = SettingsDialog.BLACKLIST }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Description,
+                        title = "Show hidden files",
+                        subtitle = "Include dot-prefixed media items returned by MediaStore",
+                        checked = settings.showHiddenFiles,
+                        onCheckedChange = { settingsViewModel.setShowHiddenFiles(it) }
+                    )
+                }
+            }
 
             // ======================== PLAYBACK ========================
-            item { SettingsSectionTitle("Playback") }
-
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.Replay,
-                    title = "Resume playback",
-                    subtitle = settings.resumePlaybackMode.label,
-                    onClick = { activeDialog = SettingsDialog.RESUME_MODE }
-                )
+            item(key = "sec_playback") {
+                SettingsSectionHeader(title = "Playback", badge = "Video Engine")
             }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Brightness6,
-                    title = "Remember brightness",
-                    subtitle = "When turned off, the video will follow the system's brightness.",
-                    checked = settings.rememberBrightness,
-                    onCheckedChange = { settingsViewModel.setRememberBrightness(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Headphones,
-                    title = "Remember background play",
-                    subtitle = "Remember background play for all videos.",
-                    checked = settings.rememberBackgroundPlay,
-                    onCheckedChange = { settingsViewModel.setRememberBackgroundPlay(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.AspectRatio,
-                    title = "Remember aspect ratio",
-                    subtitle = "Remember aspect ratio for all videos.",
-                    checked = settings.rememberAspectRatio,
-                    onCheckedChange = { settingsViewModel.setRememberAspectRatio(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Speed,
-                    title = "Remember speed",
-                    subtitle = "Remember speed for all videos.",
-                    checked = settings.rememberSpeed,
-                    onCheckedChange = { settingsViewModel.setRememberSpeed(it) }
-                )
-            }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.ScreenRotation,
-                    title = "Default screen orientation",
-                    subtitle = settings.defaultOrientation.label,
-                    onClick = { activeDialog = SettingsDialog.ORIENTATION }
-                )
-            }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.Forward10,
-                    title = "Fast forward and rewind time",
-                    subtitle = "${settings.doubleTapSeekSeconds}s",
-                    onClick = { activeDialog = SettingsDialog.SEEK_STEP }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.SkipNext,
-                    title = "Autoplay next",
-                    subtitle = "When turned off, exit the playback after video ends.",
-                    checked = settings.autoPlayNext,
-                    onCheckedChange = { settingsViewModel.setAutoPlayNext(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.PictureInPictureAlt,
-                    title = "Auto PiP",
-                    subtitle = "Automatically enter Picture-in-Picture mode when you switch to another app.",
-                    checked = settings.autoPipOnHome,
-                    onCheckedChange = { settingsViewModel.setAutoPip(it) }
-                )
-            }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.BatteryStd,
-                    title = "Display during playback",
-                    subtitle = displaySummary,
-                    onClick = { activeDialog = SettingsDialog.DISPLAY_DURING_PLAYBACK }
-                )
-            }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.TouchApp,
-                    title = "Gesture control",
-                    subtitle = "Sides, double-tap zone width (${settings.doubleTapSeekZonePercent}%), long-press (${settings.longPressAction.label}), sensitivity.",
-                    onClick = { activeDialog = SettingsDialog.GESTURE_CONTROLS }
-                )
-            }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.Memory,
-                    title = "Decoder engine",
-                    subtitle = settings.decoderMode.label,
-                    onClick = { activeDialog = SettingsDialog.DECODER }
-                )
-            }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.Language,
-                    title = "Preferred audio language",
-                    subtitle = MediaFormatters.languageDisplayName(settings.preferredAudioLanguage),
-                    onClick = { activeDialog = SettingsDialog.AUDIO_LANG }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.ClosedCaption,
-                    title = "Show subtitles",
-                    subtitle = "Show subtitles by default",
-                    checked = settings.showSubtitlesByDefault,
-                    onCheckedChange = { settingsViewModel.setShowSubtitlesByDefault(it) }
-                )
-            }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.Language,
-                    title = "Preferred subtitle language",
-                    subtitle = MediaFormatters.languageDisplayName(settings.preferredSubtitleLanguage),
-                    onClick = { activeDialog = SettingsDialog.SUBTITLE_LANG }
-                )
-            }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.CameraAlt,
-                    title = "Screenshot",
-                    subtitle = "${settings.screenshotPrefix}_*.${settings.screenshotFormat.ext} (${settings.screenshotFormat.label})",
-                    onClick = { activeDialog = SettingsDialog.SCREENSHOT_CONFIG }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.AutoMode,
-                    title = "Auto refresh-rate matching",
-                    subtitle = "Match display Hz to 23.98 / 24 / 25 / 30 / 60 fps cinema video (Android 11+).",
-                    checked = settings.autoRefreshRateMatch,
-                    onCheckedChange = { settingsViewModel.setAutoRefreshRateMatch(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.History,
-                    title = "Remember per-video settings",
-                    subtitle = "Remember speed, aspect ratio, subtitle/audio sync delay & dual subs per video.",
-                    checked = settings.rememberPerVideoSettings,
-                    onCheckedChange = { settingsViewModel.setRememberPerVideoSettings(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.TouchApp,
-                    title = "Haptic micro-feedback",
-                    subtitle = "Crisp tactile clicks on double-tap skips, long-press speed, locks & fine scrub.",
-                    checked = settings.hapticFeedbackEnabled,
-                    onCheckedChange = { settingsViewModel.setHapticFeedbackEnabled(it) }
-                )
+            item(key = "card_playback") {
+                SettingsGroupCard {
+                    SettingsClickRow(
+                        icon = Icons.Rounded.Replay,
+                        title = "Resume playback",
+                        subtitle = "Behavior when reopening a partially watched video",
+                        valueBadge = settings.resumePlaybackMode.label.substringBefore(" "),
+                        onClick = { activeDialog = SettingsDialog.RESUME_MODE }
+                    )
+                    SettingsInsetDivider()
+                    SettingsClickRow(
+                        icon = Icons.Rounded.ScreenRotation,
+                        title = "Default orientation",
+                        subtitle = settings.defaultOrientation.label,
+                        valueBadge = when (settings.defaultOrientation) {
+                            DefaultOrientationMode.AUTO_SENSOR -> "Sensor"
+                            DefaultOrientationMode.MATCH_VIDEO -> "Match"
+                            DefaultOrientationMode.LANDSCAPE -> "Land"
+                            DefaultOrientationMode.PORTRAIT -> "Port"
+                        },
+                        onClick = { activeDialog = SettingsDialog.ORIENTATION }
+                    )
+                    SettingsInsetDivider()
+                    SettingsClickRow(
+                        icon = Icons.Rounded.Forward10,
+                        title = "Skip & rewind interval",
+                        subtitle = "Step duration for double-tap and seek buttons",
+                        valueBadge = "${settings.doubleTapSeekSeconds}s",
+                        onClick = { activeDialog = SettingsDialog.SEEK_STEP }
+                    )
+                    SettingsInsetDivider()
+                    SettingsClickRow(
+                        icon = Icons.Rounded.BatteryStd,
+                        title = "HUD status overlays",
+                        subtitle = displaySummary,
+                        onClick = { activeDialog = SettingsDialog.DISPLAY_DURING_PLAYBACK }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.SkipNext,
+                        title = "Autoplay next episode",
+                        subtitle = "Continue automatically through queue; exit when off",
+                        checked = settings.autoPlayNext,
+                        onCheckedChange = { settingsViewModel.setAutoPlayNext(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.PictureInPictureAlt,
+                        title = "Auto Picture-in-Picture",
+                        subtitle = "Shrink into floating PiP when switching apps",
+                        checked = settings.autoPipOnHome,
+                        onCheckedChange = { settingsViewModel.setAutoPip(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.AutoMode,
+                        title = "Auto refresh-rate matching",
+                        subtitle = "Sync display Hz to 24 / 25 / 30 / 60 fps cinema cadence",
+                        checked = settings.autoRefreshRateMatch,
+                        onCheckedChange = { settingsViewModel.setAutoRefreshRateMatch(it) }
+                    )
+                }
             }
 
-            item { SettingsDivider() }
+            // ======================== MEMORY & PREFERENCES ========================
+            item(key = "sec_memory") {
+                SettingsSectionHeader(title = "Playback Memory", badge = "Per-Video & Global")
+            }
+            item(key = "card_memory") {
+                SettingsGroupCard {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.History,
+                        title = "Remember per-video settings",
+                        subtitle = "Keep speed, aspect, audio/sub sync & dual subs per video",
+                        checked = settings.rememberPerVideoSettings,
+                        onCheckedChange = { settingsViewModel.setRememberPerVideoSettings(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Brightness6,
+                        title = "Remember brightness",
+                        subtitle = "Persist custom player brightness instead of system level",
+                        checked = settings.rememberBrightness,
+                        onCheckedChange = { settingsViewModel.setRememberBrightness(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Headphones,
+                        title = "Remember background play",
+                        subtitle = "Hand off video audio to background playback on exit",
+                        checked = settings.rememberBackgroundPlay,
+                        onCheckedChange = { settingsViewModel.setRememberBackgroundPlay(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.AspectRatio,
+                        title = "Remember aspect ratio",
+                        subtitle = "Reuse your preferred crop/fit ratio across videos",
+                        checked = settings.rememberAspectRatio,
+                        onCheckedChange = { settingsViewModel.setRememberAspectRatio(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Speed,
+                        title = "Remember playback speed",
+                        subtitle = "Keep your last selected playback speed for all videos",
+                        checked = settings.rememberSpeed,
+                        onCheckedChange = { settingsViewModel.setRememberSpeed(it) }
+                    )
+                }
+            }
 
-            // ======================== MUSIC ========================
-            item { SettingsSectionTitle("Music") }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.MusicNote,
-                    title = "Music",
-                    subtitle = "Show Nami Music audiophile tab.",
-                    checked = settings.showMusicTab,
-                    onCheckedChange = { settingsViewModel.setShowMusicTab(it) }
-                )
+            // ======================== GESTURES & CONTROLS ========================
+            item(key = "sec_gestures") {
+                SettingsSectionHeader(title = "Gestures & Tactile Feel", badge = "Controls")
             }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Checkroom,
-                    title = "Dynamic album-art OLED glow",
-                    subtitle = "Subtle ambient palette halo behind album artwork & waveform on Pure Black OLED.",
-                    checked = settings.dynamicMusicGlow,
-                    onCheckedChange = { settingsViewModel.setDynamicMusicGlow(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Equalizer,
-                    title = "ReplayGain loudness normalization",
-                    subtitle = "Read FLAC/ID3 ReplayGain tags to balance quiet & loud tracks automatically.",
-                    checked = settings.equalizerConfig.replayGainEnabled,
-                    onCheckedChange = { settingsViewModel.setReplayGainEnabled(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Bedtime,
-                    title = "Sleep timer 15s smooth fade-out",
-                    subtitle = "Gently lower music volume over 15 seconds before sleep-timer pause.",
-                    checked = settings.sleepTimerFadeOut,
-                    onCheckedChange = { settingsViewModel.setSleepTimerFadeOut(it) }
-                )
+            item(key = "card_gestures") {
+                SettingsGroupCard {
+                    SettingsClickRow(
+                        icon = Icons.Rounded.TouchApp,
+                        title = "Gesture controls & zones",
+                        subtitle = "Zone ${settings.doubleTapSeekZonePercent}% • Hold: ${settings.longPressAction.label}",
+                        valueBadge = String.format(Locale.US, "%.1fx", settings.swipeSensitivity),
+                        onClick = { activeDialog = SettingsDialog.GESTURE_CONTROLS }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.TouchApp,
+                        title = "Haptic micro-feedback",
+                        subtitle = "Crisp tactile clicks on skips, lock, toggles & fine scrub",
+                        checked = settings.hapticFeedbackEnabled,
+                        onCheckedChange = { settingsViewModel.setHapticFeedbackEnabled(it) }
+                    )
+                }
             }
 
-            item { SettingsDivider() }
+            // ======================== DECODER, AUDIO & SUBTITLES ========================
+            item(key = "sec_media") {
+                SettingsSectionHeader(title = "Decoder, Audio & Subtitles", badge = "Tracks")
+            }
+            item(key = "card_media") {
+                SettingsGroupCard {
+                    SettingsClickRow(
+                        icon = Icons.Rounded.Memory,
+                        title = "Decoder engine",
+                        subtitle = settings.decoderMode.description,
+                        valueBadge = settings.decoderMode.shortLabel,
+                        onClick = { activeDialog = SettingsDialog.DECODER }
+                    )
+                    SettingsInsetDivider()
+                    SettingsClickRow(
+                        icon = Icons.Rounded.Language,
+                        title = "Preferred audio language",
+                        subtitle = "Auto-select matching audio track when available",
+                        valueBadge = MediaFormatters.languageDisplayName(settings.preferredAudioLanguage),
+                        onClick = { activeDialog = SettingsDialog.AUDIO_LANG }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.ClosedCaption,
+                        title = "Show subtitles by default",
+                        subtitle = "Automatically enable embedded or sidecar captions",
+                        checked = settings.showSubtitlesByDefault,
+                        onCheckedChange = { settingsViewModel.setShowSubtitlesByDefault(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsClickRow(
+                        icon = Icons.Rounded.Language,
+                        title = "Preferred subtitle language",
+                        subtitle = "Auto-select matching caption track when available",
+                        valueBadge = MediaFormatters.languageDisplayName(settings.preferredSubtitleLanguage),
+                        onClick = { activeDialog = SettingsDialog.SUBTITLE_LANG }
+                    )
+                    SettingsInsetDivider()
+                    SettingsClickRow(
+                        icon = Icons.Rounded.CameraAlt,
+                        title = "Screenshot capture",
+                        subtitle = "${settings.screenshotPrefix}_*.${settings.screenshotFormat.ext}",
+                        valueBadge = settings.screenshotFormat.ext.uppercase(),
+                        onClick = { activeDialog = SettingsDialog.SCREENSHOT_CONFIG }
+                    )
+                }
+            }
+
+            // ======================== MUSIC ENGINE ========================
+            item(key = "sec_music") {
+                SettingsSectionHeader(title = "Music Engine", badge = "Audiophile")
+            }
+            item(key = "card_music") {
+                SettingsGroupCard {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.MusicNote,
+                        title = "Show Nami Music tab",
+                        subtitle = "Dedicated hi-res offline music library & player",
+                        checked = settings.showMusicTab,
+                        onCheckedChange = { settingsViewModel.setShowMusicTab(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Checkroom,
+                        title = "Dynamic album-art OLED glow",
+                        subtitle = "Ambient artwork palette halo behind Now Playing",
+                        checked = settings.dynamicMusicGlow,
+                        onCheckedChange = { settingsViewModel.setDynamicMusicGlow(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Equalizer,
+                        title = "ReplayGain normalization",
+                        subtitle = "Read FLAC/ID3 ReplayGain tags to balance track volume",
+                        checked = settings.equalizerConfig.replayGainEnabled,
+                        onCheckedChange = { settingsViewModel.setReplayGainEnabled(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Bedtime,
+                        title = "Sleep timer 15s smooth fade-out",
+                        subtitle = "Gradually lower volume before sleep timer pauses",
+                        checked = settings.sleepTimerFadeOut,
+                        onCheckedChange = { settingsViewModel.setSleepTimerFadeOut(it) }
+                    )
+                }
+            }
 
             // ======================== DISPLAY & NAVIGATION ========================
-            item { SettingsSectionTitle("Display") }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.Checkroom,
-                    title = "Appearance",
-                    subtitle = "${settings.themeMode.label} • ${settings.accentColor.label}",
-                    onClick = { activeDialog = SettingsDialog.APPEARANCE }
-                )
+            item(key = "sec_display") {
+                SettingsSectionHeader(title = "Display & Navigation", badge = "Interface")
             }
-            item {
-                val maxHz = remember(context) {
-                    (context as? Activity)?.let { RefreshRateMatcher.getMaxSupportedRefreshRate(it) } ?: 60f
+            item(key = "card_display") {
+                SettingsGroupCard {
+                    SettingsClickRow(
+                        icon = Icons.Rounded.Checkroom,
+                        title = "Appearance & Accent",
+                        subtitle = "${settings.themeMode.label} • ${settings.accentColor.label}",
+                        valueBadge = themeShortLabel,
+                        onClick = { activeDialog = SettingsDialog.APPEARANCE }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Speed,
+                        title = "120Hz Ultra-Smooth UI",
+                        subtitle = if (maxHz >= 90f) {
+                            "${maxHz.roundToInt()}Hz display detected • Locks peak refresh rate"
+                        } else {
+                            "Prefer highest supported screen refresh rate"
+                        },
+                        checked = settings.highRefreshRate120Hz,
+                        onCheckedChange = { settingsViewModel.setHighRefreshRate120Hz(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Dns,
+                        title = "Show Network & SMB tab",
+                        subtitle = "Direct SMB/NAS, WebDAV, DLNA & Wi-Fi transfer tab",
+                        checked = settings.showNetworkTab,
+                        onCheckedChange = { settingsViewModel.setShowNetworkTab(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.History,
+                        title = "Show Recently Played",
+                        subtitle = "Display quick continue-watching shortcuts in library",
+                        checked = settings.showRecentlyPlayed,
+                        onCheckedChange = { settingsViewModel.setShowRecentlyPlayed(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.PlayCircleOutline,
+                        title = "Floating resume button",
+                        subtitle = "Quick-resume FAB for your last played video",
+                        checked = settings.showFloatingPlayButton,
+                        onCheckedChange = { settingsViewModel.setShowFloatingPlayButton(it) }
+                    )
                 }
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Speed,
-                    title = "120Hz Ultra-Smooth UI",
-                    subtitle = if (maxHz >= 90f) {
-                        "${maxHz.roundToInt()}Hz panel detected • Locks max refresh rate across library & player"
-                    } else {
-                        "Prefer highest supported screen refresh rate across the app"
-                    },
-                    checked = settings.highRefreshRate120Hz,
-                    onCheckedChange = { settingsViewModel.setHighRefreshRate120Hz(it) }
-                )
             }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Dns,
-                    title = "Show Network & SMB tab",
-                    subtitle = "Show dedicated Network, SMB/NAS, DLNA & Wi-Fi tab in bottom bar.",
-                    checked = settings.showNetworkTab,
-                    onCheckedChange = { settingsViewModel.setShowNetworkTab(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.History,
-                    title = "Show Recently Played",
-                    subtitle = "Turn on to show Recently Played shortcuts.",
-                    checked = settings.showRecentlyPlayed,
-                    onCheckedChange = { settingsViewModel.setShowRecentlyPlayed(it) }
-                )
-            }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.PlayCircleOutline,
-                    title = "Show floating play button",
-                    subtitle = "Click the floating play button to continue playing the last video.",
-                    checked = settings.showFloatingPlayButton,
-                    onCheckedChange = { settingsViewModel.setShowFloatingPlayButton(it) }
-                )
-            }
-
-            item { SettingsDivider() }
 
             // ======================== PRIVACY & BACKUP ========================
-            item { SettingsSectionTitle("Privacy & Backup") }
-            item {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Fingerprint,
-                    title = "Private Vault biometric unlock",
-                    subtitle = "Unlock AES-256 encrypted vault with fingerprint or face (Decoy PIN supported inside Vault)",
-                    checked = settings.vaultBiometricEnabled,
-                    onCheckedChange = { settingsViewModel.setVaultBiometric(it) }
-                )
+            item(key = "sec_privacy") {
+                SettingsSectionHeader(title = "Privacy & Backup", badge = "Vault & Data")
             }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.FileDownload,
-                    title = "Export Backup (.nami)",
-                    subtitle = "Save playlists, bookmarks, EQ profiles & preferences to a single portable file.",
-                    onClick = { backupExportLauncher.launch("namiplayer_backup.nami") }
-                )
+            item(key = "card_privacy") {
+                SettingsGroupCard {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Fingerprint,
+                        title = "Private Vault biometric unlock",
+                        subtitle = "Unlock AES-256 vault with fingerprint or face",
+                        checked = settings.vaultBiometricEnabled,
+                        onCheckedChange = { settingsViewModel.setVaultBiometric(it) }
+                    )
+                    SettingsInsetDivider()
+                    SettingsClickRow(
+                        icon = Icons.Rounded.FileDownload,
+                        title = "Export backup (.nami)",
+                        subtitle = "Save playlists, bookmarks, EQ & all preferences",
+                        valueBadge = "Export",
+                        onClick = { backupExportLauncher.launch("namiplayer_backup.nami") }
+                    )
+                    SettingsInsetDivider()
+                    SettingsClickRow(
+                        icon = Icons.Rounded.FileOpen,
+                        title = "Restore backup (.nami)",
+                        subtitle = "Import preferences, EQ profiles, playlists & bookmarks",
+                        valueBadge = "Import",
+                        onClick = { backupImportLauncher.launch(arrayOf("*/*")) }
+                    )
+                }
             }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.FileOpen,
-                    title = "Restore Backup (.nami)",
-                    subtitle = "Restore preferences, EQ profiles, playlists & bookmarks from a .nami file.",
-                    onClick = { backupImportLauncher.launch(arrayOf("*/*")) }
-                )
-            }
-            item {
-                SettingsClickRow(
-                    icon = Icons.Rounded.AutoMode,
-                    title = "NamiPlayer v${BuildConfig.VERSION_NAME}",
-                    subtitle = "100% Free • Ad-Free • 120Hz UI • 10-Band DSP • Real Song Waveform • Live Mini-Player • AES-256 Vault",
-                    onClick = {}
-                )
+
+            // ======================== ABOUT FOOTER CARD ========================
+            item(key = "about_footer") {
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "NamiPlayer v${BuildConfig.VERSION_NAME}",
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "100% Free • Zero Ads • Zero Tracking",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = accent.copy(alpha = 0.16f),
+                                border = BorderStroke(0.8.dp, accent.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "OPEN",
+                                    color = accent,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("120Hz UI", "Media3 ExoPlayer", "10-Band DSP", "SMB / DLNA", "AES-256 Vault").forEach { tag ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = tag,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -504,18 +654,18 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .toggleable(value = isHidden, role = Role.Checkbox) {
                                     libraryViewModel.toggleFolderBlacklist(folder.bucketId, folder.name, isHidden)
                                 }
-                                .padding(horizontal = 4.dp, vertical = 7.dp),
+                                .padding(horizontal = 6.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Rounded.FolderSpecial, null, tint = TextSecondary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(folder.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text("${folder.videoCount} videos", color = TextSecondary, fontSize = 11.sp)
+                                Text(folder.name, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                                Text("${folder.videoCount} videos", color = TextSecondary, fontSize = 11.5.sp)
                             }
                             NamiCheckBoxMini(checked = isHidden, accent = accent)
                         }
@@ -578,31 +728,31 @@ fun SettingsScreen(
                 subtitle = "Customize swipes, double-tap zones, long-press & sensitivity",
                 onDismiss = { activeDialog = SettingsDialog.NONE }
             ) { _ ->
-                SettingsToggleRow(Icons.Rounded.Brightness6, "Brightness & Volume Swipes", "Vertical swipe on left / right half", settings.gestureBrightnessVolume) {
+                SheetToggleRow(Icons.Rounded.Brightness6, "Brightness & Volume Swipes", "Vertical swipe on left / right half", settings.gestureBrightnessVolume) {
                     settingsViewModel.setGestureBrightnessVolume(it)
                 }
-                SettingsToggleRow(Icons.Rounded.SwapHoriz, "Swap Brightness & Volume sides", "Left = Volume, Right = Brightness", settings.swapBrightnessVolumeSides) {
+                SheetToggleRow(Icons.Rounded.SwapHoriz, "Swap Brightness & Volume sides", "Left = Volume, Right = Brightness", settings.swapBrightnessVolumeSides) {
                     settingsViewModel.setSwapBrightnessVolumeSides(it)
                 }
-                SettingsToggleRow(Icons.Rounded.Speed, "200% Software Volume Boost", "Allow swiping volume past 100% up to 200%", settings.gestureVolumeBoost200) {
+                SheetToggleRow(Icons.Rounded.Speed, "200% Software Volume Boost", "Allow swiping volume past 100% up to 200%", settings.gestureVolumeBoost200) {
                     settingsViewModel.setGestureVolumeBoost200(it)
                 }
-                SettingsToggleRow(Icons.Rounded.Forward10, "Horizontal Swipe to Seek", "Slide horizontally to scrub video timeline", settings.gestureSeek) {
+                SheetToggleRow(Icons.Rounded.Forward10, "Horizontal Swipe to Seek", "Slide horizontally to scrub video timeline", settings.gestureSeek) {
                     settingsViewModel.setGestureSeek(it)
                 }
-                SettingsToggleRow(Icons.Rounded.TouchApp, "Double-Tap to Skip", "Double-tap left/right to skip, center to pause", settings.gestureDoubleTap) {
+                SheetToggleRow(Icons.Rounded.TouchApp, "Double-Tap to Skip", "Double-tap left/right to skip, center to pause", settings.gestureDoubleTap) {
                     settingsViewModel.setGestureDoubleTap(it)
                 }
-                SettingsToggleRow(Icons.Rounded.AspectRatio, "Pinch-to-Zoom & Pan", "2-finger pinch zoom from 50% to 400%", settings.gesturePinchZoom) {
+                SheetToggleRow(Icons.Rounded.AspectRatio, "Pinch-to-Zoom & Pan", "2-finger pinch zoom from 50% to 400%", settings.gesturePinchZoom) {
                     settingsViewModel.setGesturePinchZoom(it)
                 }
-                SettingsToggleRow(Icons.Rounded.Speed, "Long-Press Gesture Enabled", "Hold screen to trigger custom speed or action", settings.gestureLongPress2x) {
+                SheetToggleRow(Icons.Rounded.Speed, "Long-Press Gesture Enabled", "Hold screen to trigger custom speed or action", settings.gestureLongPress2x) {
                     settingsViewModel.setGestureLongPress2x(it)
                 }
-                SettingsToggleRow(Icons.Rounded.PlayCircleOutline, "Keep Controls Visible", "Never auto-hide player HUD unless tapped", settings.keepControlsVisible) {
+                SheetToggleRow(Icons.Rounded.PlayCircleOutline, "Keep Controls Visible", "Never auto-hide player HUD unless tapped", settings.keepControlsVisible) {
                     settingsViewModel.setKeepControlsVisible(it)
                 }
-                SettingsToggleRow(Icons.Rounded.CameraAlt, "Thumbnail Seek Preview", "Show live video frames while scrubbing", settings.thumbnailSeekPreview) {
+                SheetToggleRow(Icons.Rounded.CameraAlt, "Thumbnail Seek Preview", "Show live video frames while scrubbing", settings.thumbnailSeekPreview) {
                     settingsViewModel.setThumbnailSeekPreview(it)
                 }
 
@@ -744,11 +894,11 @@ fun SettingsScreen(
                         val selected = settings.accentColor == option
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(option.colorHex))
                                 .border(
-                                    width = if (selected) 2.dp else 1.dp,
+                                    width = if (selected) 2.5.dp else 1.dp,
                                     color = if (selected) Color.White else Color.Transparent,
                                     shape = CircleShape
                                 )
@@ -760,7 +910,7 @@ fun SettingsScreen(
                                     Icons.Rounded.Check,
                                     null,
                                     tint = if (option == AccentColorOption.MONOCHROME) Color.Black else Color.White,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -774,24 +924,285 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionTitle(title: String) {
-    Text(
-        text = title.uppercase(),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-        fontSize = 10.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.8.sp,
-        modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp)
+private fun SettingsHeroCard(
+    themeLabel: String,
+    accentColor: Color,
+    decoderShortLabel: String,
+    refreshHz: Int,
+    highRefreshEnabled: Boolean,
+    accent: Color,
+    onOpenAppearance: () -> Unit,
+    onOpenDecoder: () -> Unit,
+    onToggleRefresh: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        tonalElevation = 3.dp,
+        shadowElevation = 3.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            accent.copy(alpha = 0.14f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = accent.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "NamiPlayer",
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(7.dp),
+                                color = accent.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    color = accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Native 120Hz Cinema & Audiophile Engine",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                // 3-Column Tactile Quick-Status Tiles
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HeroQuickTile(
+                        label = "Theme",
+                        value = themeLabel,
+                        dotColor = accentColor,
+                        highlighted = false,
+                        accent = accent,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenAppearance
+                    )
+                    HeroQuickTile(
+                        label = "Decoder",
+                        value = decoderShortLabel,
+                        dotColor = null,
+                        highlighted = decoderShortLabel != "HW",
+                        accent = accent,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenDecoder
+                    )
+                    HeroQuickTile(
+                        label = "Display",
+                        value = if (highRefreshEnabled) "${refreshHz}Hz" else "Auto",
+                        dotColor = if (highRefreshEnabled) accent else null,
+                        highlighted = highRefreshEnabled,
+                        accent = accent,
+                        modifier = Modifier.weight(1f),
+                        onClick = onToggleRefresh
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroQuickTile(
+    label: String,
+    value: String,
+    dotColor: Color?,
+    highlighted: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(13.dp),
+        color = if (highlighted) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        border = BorderStroke(
+            width = 0.8.dp,
+            color = if (highlighted) accent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+        ),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label.uppercase(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (dotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                }
+                Text(
+                    text = value,
+                    color = if (highlighted) accent else MaterialTheme.colorScheme.onBackground,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(
+    title: String,
+    badge: String
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(14.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.2.sp
+            )
+        }
+        Text(
+            text = badge.uppercase(),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroupCard(
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        tonalElevation = 2.dp,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+private fun SettingsInsetDivider() {
+    HorizontalDivider(
+        thickness = 0.6.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        modifier = Modifier.padding(start = 64.dp, end = 14.dp)
     )
 }
 
 @Composable
-private fun SettingsDivider() {
-    HorizontalDivider(
-        thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-        modifier = Modifier.padding(vertical = 4.dp)
-    )
+private fun SettingsIconWell(
+    icon: ImageVector,
+    highlighted: Boolean
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(11.dp),
+        color = if (highlighted) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+        border = BorderStroke(
+            width = 0.7.dp,
+            color = if (highlighted) accent.copy(alpha = 0.48f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+        ),
+        modifier = Modifier.size(38.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (highlighted) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.84f),
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -799,27 +1210,60 @@ private fun SettingsClickRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    valueBadge: String? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        SettingsIconWell(icon = icon, highlighted = false)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (!valueBadge.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.38f))
+            ) {
+                Text(
+                    text = valueBadge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+        }
         Icon(
-            imageVector = icon,
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
             modifier = Modifier.size(18.dp)
         )
-        Spacer(Modifier.width(13.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = MaterialTheme.colorScheme.onBackground, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(1.dp))
-            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp)
-        }
     }
 }
 
@@ -836,20 +1280,65 @@ private fun SettingsToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SettingsIconWell(icon = icon, highlighted = checked)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        NamiSwitch(
+            checked = checked,
+            onCheckedChange = null,
+            accent = accent
+        )
+    }
+}
+
+@Composable
+private fun SheetToggleRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 4.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+            tint = if (checked) accent else TextSecondary,
             modifier = Modifier.size(18.dp)
         )
-        Spacer(Modifier.width(13.dp))
+        Spacer(Modifier.width(11.dp))
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, color = MaterialTheme.colorScheme.onBackground, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(1.dp))
-            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 14.sp)
+            Text(title, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = TextSecondary, fontSize = 11.sp, lineHeight = 14.sp)
         }
         NamiSwitch(
             checked = checked,
@@ -871,12 +1360,12 @@ private fun CheckItemRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange)
-            .padding(horizontal = 4.dp, vertical = 7.dp),
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         NamiCheckBoxMini(checked = checked, accent = accent)
         Spacer(Modifier.width(11.dp))
-        Text(label, color = TextPrimary, fontSize = 13.sp)
+        Text(label, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -905,9 +1394,9 @@ private fun <T> RadioPickerDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onSelect(opt) }
-                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                        .padding(horizontal = 6.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     NamiRadioDot(selected = isSel, accent = accent)
@@ -915,7 +1404,7 @@ private fun <T> RadioPickerDialog(
                     Text(
                         text = labelOf(opt),
                         color = if (isSel) accent else TextPrimary,
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
                     )
                 }

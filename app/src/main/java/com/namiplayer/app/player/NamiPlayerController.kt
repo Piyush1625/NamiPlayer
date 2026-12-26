@@ -218,9 +218,15 @@ data class PlayerUiState(
     val needsTextureView: Boolean get() = isMirrored || rotationDegrees != 0 || colorConfig.isModified
     val activeAudioBadge: String?
         get() = audioTracks.firstOrNull { it.isSelected }?.let { track ->
-            val lang = track.language?.take(3)?.uppercase() ?: track.label.take(3).uppercase()
-            val codec = track.codec?.take(4) ?: ""
-            listOf(lang, codec).filter { it.isNotBlank() }.joinToString(" ")
+            val rawLang = track.language?.filter { it.isLetterOrDigit() }?.takeIf {
+                it.isNotBlank() && !it.equals("und", ignoreCase = true)
+            }
+            val rawLabel = track.label.filter { it.isLetterOrDigit() }.takeIf {
+                it.isNotBlank() && !it.equals("und", ignoreCase = true)
+            }
+            val lang = (rawLang ?: rawLabel)?.take(3)?.uppercase().orEmpty()
+            val codec = track.codec?.filter { it.isLetterOrDigit() }?.take(4)?.uppercase().orEmpty()
+            listOf(lang, codec).filter { it.isNotBlank() }.joinToString(" ").ifBlank { null }
         }
     val introChapter: ChapterMarker?
         get() = chapters.firstOrNull { it.kind == ChapterKind.INTRO || it.kind == ChapterKind.RECAP }
